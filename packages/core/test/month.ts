@@ -54,6 +54,11 @@ const says = (things: Map<string, Thing>, id: string): string => {
   return JSON.stringify(Object.entries(t.props).filter(([k, v]) => k[0] !== "~" && v !== null).sort());
 };
 
+const under = (state: { nodes: Map<string, { parent: string }> }, id: string, top: string): boolean => {
+  for (let at = id; at; at = state.nodes.get(at)?.parent ?? "") if (at === top) return true;
+  return false;
+};
+
 /** What can really be seen, reached from the top. Hidden things stay in the map, so the map alone will not do. */
 function visible(things: Map<string, Thing>): Set<string> {
   const out = new Set<string>();
@@ -66,8 +71,11 @@ function visible(things: Map<string, Thing>): Set<string> {
  * The promise, checked from the outside: everything anyone ever made is still on show, unless
  * a person took it away. Being tucked away behind an open choice, or being the second of two
  * identical twins, is fine. Anything else is lost work.
+ *
+ * `folded`: twins that became one for good when somebody saved. That an identical one was in plain
+ * sight is checked there and then; what happens to that one afterwards is checked here like the rest.
  */
-function nothingVanished(p: Project, takenAway: Set<string>): void {
+function nothingVanished(p: Project, takenAway: Set<string>, folded: Set<string>): void {
   const shown = p.shown(MAIN);
   const there = new Set<string>();
   const onShow = visible(shown.things);
@@ -77,9 +85,9 @@ function nothingVanished(p: Project, takenAway: Set<string>): void {
   shown.waiting.forEach(wait);
   for (const c of shown.choices) wait(c.thing);
   for (const n of shown.state.nodes.values()) {
-    if ((n.kind !== "line" && n.kind !== "block") || onShow.has(n.id) || takenAway.has(n.id) || waiting.has(n.id)) continue;
+    if ((n.kind !== "line" && n.kind !== "block") || onShow.has(n.id) || takenAway.has(n.id) || folded.has(n.id) || waiting.has(n.id)) continue;
     let gone = false;
-    for (let at = n.parent; at && !gone; at = shown.state.nodes.get(at)?.parent ?? "") gone = takenAway.has(at) || waiting.has(at);
+    for (let at = n.parent; at && !gone; at = shown.state.nodes.get(at)?.parent ?? "") gone = takenAway.has(at) || folded.has(at) || waiting.has(at);
     if (gone) continue;
     const mine: Thing = { id: n.id, kind: n.kind, kids: {}, props: Object.fromEntries([...n.now].map(([k, e]) => [k, e[e.length - 1].val])) };
     const say = says(new Map([[n.id, mine]]), n.id);
@@ -99,6 +107,7 @@ export function month(s: Setup, seed: number): Outcome {
   const mentioned = new Set<string>();
   const what: string[] = [];
   const takenAway = new Set<string>();
+  const folded = new Set<string>();
   let saves = 0, edits = 0;
   const syncAll = () => {
     for (let i = 1; i < kids.length; i++) together(kids[0], kids[i]);
@@ -133,12 +142,25 @@ export function month(s: Setup, seed: number): Outcome {
       } else bytes = utf8(codeEdit(text(o.files.get(file)!), o.d, (line, of) => Math.min(kidsN - 1, Math.floor((line / of) * kidsN)) === i, s.ownCorner));
       edits++;
       const files = new Map([[file, bytes]]);
-      const onScreen = visible(kids[i].shownAt(MAIN, o.seen).things);
+      const { things } = kids[i].shownAt(MAIN, o.seen), onScreen = visible(things);
+      let sayings: Set<string> | null = null;
       const r = kids[i].save(MAIN, files, { who: `kid${i}`, base: o.seen, when });
       if (r.is === "saved") {
         saves++;
         // Only what was really on this kid's screen can have been taken away by this kid.
-        for (const op of r.change.ops) if (op.o === "del") for (const id of op.ids) if (onScreen.has(id)) takenAway.add(id);
+        for (const op of r.change.ops) if (op.o === "del") for (const id of op.ids) {
+          if (onScreen.has(id)) { takenAway.add(id); continue; }
+          const hidden = things.get(id);
+          if (!hidden || (hidden.kind !== "line" && hidden.kind !== "block")) continue;
+          sayings ??= new Set([...onScreen].map((x) => says(things, x)));
+          if (!sayings.has(says(things, id))) {
+            // Not a twin. Then it has to be back in the project straight away.
+            const after = kids[i].shown(MAIN);
+            if (visible(after.things).has(id) || [...after.waiting].some((w) => under(after.state, id, w))) continue;
+            throw new Error(`LOST WORK: kid${i} never saw ${hidden.kind} ${id}, and saving took it away: ${says(things, id).slice(0, 200)}`);
+          }
+          folded.add(id);
+        }
       }
       if (r.is === "old") throw new Error("a known base is never an old copy");
       o.files = files;
@@ -162,7 +184,7 @@ export function month(s: Setup, seed: number): Outcome {
     if (s.sync !== "weekly") syncAll();
   }
   syncAll();
-  nothingVanished(kids[0], takenAway);
+  nothingVanished(kids[0], takenAway, folded);
   const shapes = kids.map((p) => hashOf(p.filesAt(MAIN).get(file)!));
   if (new Set(shapes).size !== 1) throw new Error("computers disagree");
   const trouble = kids.flatMap((p) => p.problems);

@@ -1,5 +1,5 @@
 // What all block languages share: keeping stacks of blocks legal when two people built on them.
-import { apart, inOrder } from "../state.ts";
+import { apart, elsewhere, inOrder } from "../state.ts";
 import type { Op, Thing } from "../types.ts";
 import type { Shown, Things } from "./format.ts";
 
@@ -73,7 +73,7 @@ export function settleSlot(shown: Shown, block: Thing, slot: string, loose?: { k
   } else delete block.kids[slot];
   if (different.length < 2) return;
   for (const r of rivals) if (r !== now) { if (r.id) shown.waiting.add(r.id); else shown.waitingKeys.push([block.id, loose!.key]); }
-  if (new Set(different.map((d) => d.by?.who)).size < 2) return;
+  if (!different.some((d) => d.by && now.by && elsewhere(d.by, now.by))) return;
   const drop = (keep: Rival): Op[] => rivals.filter((r) => r !== keep).map((r): Op => (r.id ? { o: "del", ids: everyId(shown.things, r.id) } : { o: "set", id: block.id, key: loose!.key, to: null }));
   shown.choices.push({
     id: `slot:${block.id}:${slot}:${different.map((d) => d.by?.id).join()}`, kind: "slot", thing: block.id, key: slot, before: null,

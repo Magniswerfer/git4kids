@@ -1,7 +1,7 @@
 // Code and other text: every line is a thing with its own identity.
 import { text, textOrNull, utf8 } from "../bytes.ts";
 import { lineUp, lineUpSimilar } from "../lineup.ts";
-import { apart } from "../state.ts";
+import { apart, elsewhere } from "../state.ts";
 import type { Thing } from "../types.ts";
 import { alike } from "../weave.ts";
 import type { Format, ReadTo, Shown } from "./format.ts";
@@ -162,7 +162,7 @@ function settleTwice(file: Thing, shown: Shown): void {
     const key = `${lines[k].props.i}|${m[1] ?? m[2]}`;
     const first = found.get(key);
     if (first === undefined) { found.set(key, k); continue; }
-    if (!apart(by(ids[first]), by(ids[k]))) { found.set(key, k); continue; }
+    if (!apart(by(ids[first]), by(ids[k])) || shown.state.meant(ids[first], ids[k])) { found.set(key, k); continue; }
     const a = wholeOf(lines, first), b = wholeOf(lines, k);
     if (a[1] > b[0]) continue;
     // In Python, `x = 1` further down is ordinary code. Only side by side is it a clash.
@@ -173,9 +173,10 @@ function settleTwice(file: Thing, shown: Shown): void {
       continue;
     }
     idsA.forEach((i) => { hide.add(i); shown.waiting.add(i); });
+    shown.clashes.push([ids[first], ids[k]]);
     const [ca, cb] = [by(ids[first]), by(ids[k])];
     found.set(key, k);
-    if (ca.who === cb.who) continue;
+    if (!elsewhere(ca, cb)) continue;
     shown.choices.push({
       id: `twice:${ids[first]}:${ids[k]}`, kind: "twice", thing: ids[first], key: m[1] ?? m[2], before: null,
       options: [

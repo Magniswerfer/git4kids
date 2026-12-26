@@ -39,6 +39,10 @@ export const apart = (c: Change, d: Change): boolean => c.id !== d.id && !saw(c,
 export const inOrder = (a: Change, b: Change): number =>
   a.at - b.at || (a.stream < b.stream ? -1 : a.stream > b.stream ? 1 : a.n - b.n);
 
+/** Two people, or one person at two computers: nobody has had both in front of them. */
+export const elsewhere = (a: Change, b: Change): boolean => a.who !== b.who || computerOf(a) !== computerOf(b);
+const computerOf = (c: Change): string => c.stream.slice(c.stream.lastIndexOf("~") + 1).replace(/\.\d+$/, "");
+
 /** Keys starting with ~ are "just how it was left" (positions, scores): the latest simply wins. */
 export const isLoose = (key: string): boolean => key.charCodeAt(0) === 126;
 
@@ -50,6 +54,7 @@ export class State {
   off: Set<string>;
   last: Change | null = null;
   private saves: Change[] = [];
+  private pairs = new Set<string>();
   private met = new Map<string, boolean>();
 
   constructor(off: Set<string> = new Set()) {
@@ -77,6 +82,7 @@ export class State {
       else if (op.o === "move") this.move(op.id, op.at, c);
       else if (op.o === "del") for (const id of op.ids) this.nodes.get(id)?.dels.push({ by: c, ids: op.ids });
       else if (op.o === "back") for (const id of op.ids) this.back(id, c);
+      else if (op.o === "both") this.pairs.add([...op.ids].sort().join(" "));
       else if (op.o === "rename") this.renames.push({ by: c, file: op.file, from: op.from, to: op.to, crossed: Object.keys(this.reach).some((s) => this.reach[s] > (c.seen[s] ?? 0) && !(s === c.stream && this.reach[s] === c.n)) });
     }
     if ((this.reach[c.stream] ?? 0) < c.n) this.reach[c.stream] = c.n;
@@ -95,6 +101,11 @@ export class State {
     let yes = this.met.get(key);
     if (yes === undefined) this.met.set(key, (yes = this.saves.some((c) => saw(c, a) && saw(c, b))));
     return !yes;
+  }
+
+  /** Did somebody save with both of these on show? Then they belong there, both of them. */
+  meant(a: string, b: string): boolean {
+    return this.pairs.has([a, b].sort().join(" "));
   }
 
   private add(op: Extract<Op, { o: "add" }>, c: Change, ghost: boolean): void {

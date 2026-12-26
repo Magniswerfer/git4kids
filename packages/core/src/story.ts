@@ -61,7 +61,7 @@ export function stepsOf(p: Project, lane: string): Step[] {
     // The same person at the same computer, also when an editor and a folder were saved side by side.
     const key = `${c.who}|${c.stream.replace(/\.\d+$/, "")}`;
     const last = open.get(key);
-    const plain = !c.did || c.did.k === "undo" || c.did.k === "redo";
+    const plain = !c.did || ["undo", "redo", "room"].includes(c.did.k);
     // Undoing something that was made a moment ago is part of the same sitting.
     const fits = last && plain && Math.abs(c.when - last.end) < PAUSE && c.when - last.start < LONGEST && !stars.some((t) => t > last.end && t <= c.when);
     if (fits) {
@@ -74,7 +74,8 @@ export function stepsOf(p: Project, lane: string): Step[] {
     const step: Step = { id: c.id, who: c.who, lane, start: c.when, end: c.when, changes: [c.id], before: c.seen, after: momentAfter(c), facts: [], off: null };
     out.push(step);
     parts.set(step, [c]);
-    if (plain) open.set(key, step);
+    // What a project started out as stands alone; otherwise "made the file" would hide the first work on it.
+    if (plain && c !== v.changes[0]) open.set(key, step);
     else open.delete(key);
   }
   for (const s of out) {

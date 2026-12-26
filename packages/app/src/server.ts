@@ -66,8 +66,8 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
       case "POST projects": {
         const a = readJson<{ name: string; kind: string; color?: string; empty?: boolean; files?: { name: string; data: string }[] }>(body);
         const kind = KINDS.includes(a.kind) ? a.kind : "code", lang = home.settings.lang;
-        const files: Files = a.files?.length ? new Map(a.files.map((f) => [safeName(f.name), new Uint8Array(Buffer.from(f.data, "base64"))])) : a.empty ? new Map() : starter(kind, lang);
         const name = a.name.replace(/\s+/g, " ").trim().slice(0, 60) || (lang === "da" ? "Mit projekt" : "My project");
+        const files: Files = a.files?.length ? new Map(a.files.map((f) => [safeName(f.name), new Uint8Array(Buffer.from(f.data, "base64"))])) : a.empty ? new Map() : starter(kind, lang, name);
         const p = shelf.create(who, name, kind, a.color ?? colorFor(name + shelf.projects.size), files, chaptersFor(lang));
         shelf.after(p.info.id);
         return json({ id: p.info.id });

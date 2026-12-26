@@ -15,9 +15,10 @@ test("a sitting is one step, a break starts a new one", () => {
   for (const w of ["a", "b", "c"]) { now += `print("${w}")\n`; p.save(MAIN, files({ "a.py": now }), { who: "Ada", when: tick(20_000) }); }
   p.save(MAIN, files({ "a.py": now.replace("speed = 5", "speed = 9") }), { who: "Ada", when: tick(30 * MINUTE) });
   const steps = stepsOf(p, MAIN);
-  assert.equal(steps.length, 2);
-  assert.deepEqual(steps[0].facts[0], { k: "new", what: "file", name: "a.py" });
-  assert.deepEqual(steps[1].facts, [{ k: "value", in: "a.py", from: "speed = 5", to: "speed = 9" }]);
+  assert.equal(steps.length, 3);
+  assert.deepEqual(steps[0].facts[0], { k: "new", what: "file", name: "a.py" }, "what it started out as stands alone");
+  assert.deepEqual(steps[1].facts[0], { k: "lines", in: "a.py", added: 3, removed: 0, changed: 0 });
+  assert.deepEqual(steps[2].facts, [{ k: "value", in: "a.py", from: "speed = 5", to: "speed = 9" }]);
 });
 
 test("two people at once are two steps, and each line knows who wrote it", () => {
@@ -96,5 +97,5 @@ test("pages, stars and steps stand together in the order they happened", () => {
   p.save(MAIN, files({ "a.py": `${code}x = 1\n` }), { who: "Ada", when: tick(MINUTE) });
   p.addStar({ name: "Works!", lane: MAIN, moment: p.view(MAIN).seen, who: "Ada", when: tick(MINUTE) });
   p.save(MAIN, files({ "a.py": `${code}x = 2\n` }), { who: "Ada", when: tick(MINUTE) });
-  assert.deepEqual(storyOf(p, MAIN).map((e) => e.t), ["page", "step", "star", "step"]);
+  assert.deepEqual(storyOf(p, MAIN).map((e) => e.t), ["step", "page", "step", "star", "step"]);
 });

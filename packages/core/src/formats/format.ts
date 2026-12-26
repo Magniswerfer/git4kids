@@ -9,6 +9,8 @@ export interface Shown extends Raw {
   waiting: Set<string>;
   /** The same, for single settings of a thing. */
   waitingKeys: [string, string][];
+  /** Which two were taken for two ideas for the same place. */
+  clashes: [string, string][];
 }
 
 export interface ReadTo {

@@ -319,12 +319,14 @@ export class Project {
       return true;
     };
     for (const id of changeIds) {
-      for (const op of this.change(id)?.ops ?? []) {
+      const c = this.change(id), next = c && this.streams.get(c.stream)?.[c.n];
+      const freed = new Set(next?.did?.k === "room" ? next.ops.flatMap((o) => (o.o === "back" ? o.ids : [])) : []);
+      for (const op of c?.ops ?? []) {
         if (op.o === "add") { if (need(op.at.in)) { ops.push(op); have.add(op.id); } }
         else if (op.o === "set") { if (need(op.id)) ops.push(op); }
         else if (op.o === "move") { if (need(op.id) && need(op.at.in)) ops.push(op); }
-        else if (op.o === "del") { const ids = op.ids.filter((x) => have.has(x)); if (ids.length) ops.push({ o: "del", ids }); }
-        else if (op.o === "rename") ops.push(op);
+        else if (op.o === "del") { const ids = op.ids.filter((x) => have.has(x) && !freed.has(x)); if (ids.length) ops.push({ o: "del", ids }); }
+        else if (op.o === "rename" || op.o === "both") ops.push(op);
       }
     }
     return ops.length ? this.act(into, who, ops, when, { k: "bring", from }) : null;
@@ -541,6 +543,17 @@ export class Project {
     if (head) this.cache.delete(laneId);
     trial.apply(c);
     let check = tidy(trial);
+    // Two that look like two ideas for one place, but the kid has them both right there in the file.
+    const allowBoth = () => {
+      for (let round = 0; round < 20; round++) {
+        const meant = check.clashes.filter(([a, b]) => next.has(a) && next.has(b)).map((ids): Op => ({ o: "both", ids }));
+        if (!meant.length) return;
+        trial.apply({ ...c, ops: meant });
+        c.ops.push(...meant);
+        check = tidy(trial);
+      }
+    };
+    allowBoth();
     for (let round = 0; round < 4 && diffThings(check.things, next).length; round++) {
       const left = diffThings(round % 2 ? check.things : untidied(trial, check), next);
       if (!left.length) continue;
@@ -548,6 +561,7 @@ export class Project {
       trial.apply(more);
       c.ops.push(...left);
       check = tidy(trial);
+      allowBoth();
     }
     const blobOf = (h: string) => blobNow.get(h) ?? this.needBlob(h);
     for (const [name, bytes] of files) {
@@ -563,10 +577,15 @@ export class Project {
       check = tidy(trial);
       this.problems.push(`${name} was kept whole, because it could not be taken apart safely. ${why}`);
     }
+    // Something was waiting for a choice, and now its rival is gone or has another name. The file does
+    // not have it, so this change leaves it out; but nobody asked for that, so it comes right back.
+    const waited = (id: string): boolean => { for (let at = id; at && at !== ROOT; at = trial.nodes.get(at)?.parent ?? "") if (shown.waiting.has(at)) return true; return false; };
+    const freed = shown.waiting.size ? [...new Set(c.ops.flatMap((o) => (o.o === "del" ? o.ids.filter(waited) : [])))] : [];
     const upto = this.heard.length;
     this.keep({ t: "change", c }, blobs);
     if (head) this.cache.set(laneId, { view: { ...from, changes: from.changes.concat(c), seen: { ...from.seen, [c.stream]: c.n } }, state: trial, shown: check, upto: upto + 1, laneRev: this.laneRev });
-    return { is: "saved", change: c, moment: momentAfter(c), woven: !atHead };
+    if (freed.length) this.write(laneId, opts.who, [{ o: "back", ids: freed }], momentAfter(c), c.when, { k: "room", of: [c.id] });
+    return { is: "saved", change: c, moment: momentAfter(c), woven: !atHead || freed.length > 0 };
   }
 
   private saysTheSame(shown: Shown, name: string, bytes: Uint8Array, blob: (h: string) => Uint8Array): boolean {
@@ -783,7 +802,7 @@ export class Project {
     const v = this.view(laneId);
     for (let i = v.changes.length - 1; i >= 0; i--) {
       const c = v.changes[i];
-      if (c.who === who && !v.off.has(c.id) && laneOf(c.stream) === laneId && c.ops.some((o) => o.o !== "off" && o.o !== "on")) return c;
+      if (c.who === who && !v.off.has(c.id) && laneOf(c.stream) === laneId && c.did?.k !== "room" && c.ops.some((o) => o.o !== "off" && o.o !== "on")) return c;
     }
     return undefined;
   }
@@ -849,7 +868,7 @@ function switchedOff(changes: Change[]): Set<string> {
 }
 
 function tidy(state: State): Shown {
-  const shown: Shown = { ...lookRaw(state), waiting: new Set(), waitingKeys: [] };
+  const shown: Shown = { ...lookRaw(state), waiting: new Set(), waitingKeys: [], clashes: [] };
   const root = shown.things.get(ROOT)!;
   const names = new Map<string, string>();
   for (const id of root.kids.files ?? []) {

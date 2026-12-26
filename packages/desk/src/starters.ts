@@ -1,5 +1,6 @@
 // Something small that already works, to begin from.
 import { hashOf, utf8 } from "@git4kids/core";
+import { safeName } from "./desk.ts";
 import type { Chapter, Files } from "@git4kids/core";
 import { addCostume, addScript, b, dice, emptyProject, emptyTarget, packSb3, pictureName, svg } from "@git4kids/core/kit";
 import type { Assets, Drawing } from "@git4kids/core/kit";
@@ -153,7 +154,14 @@ print("Yes! The number was", secret)
 `)]]);
 }
 
-export function starter(kind: string, lang: Lang): Files {
+/** The Scratch file is named after the project, since the file is what a kid sees in Scratch. */
+export function starter(kind: string, lang: Lang, name = ""): Files {
+  const files = starting(kind, lang);
+  if (kind === "scratch" && name.trim()) return new Map([...files.values()].map((b) => [`${safeName(name)}.sb3`, b]));
+  return files;
+}
+
+function starting(kind: string, lang: Lang): Files {
   switch (kind) {
     case "scratch": return scratchStarter(lang);
     case "blocks": return blocksStarter();

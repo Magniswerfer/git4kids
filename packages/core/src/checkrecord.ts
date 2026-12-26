@@ -16,7 +16,7 @@ function isOp(v: unknown): boolean {
     case "add": return isName(v.id) && isStr(v.kind, 40) && isSpot(v.at) && isObj(v.props) && Object.keys(v.props).every(isName) && (v.near === undefined || (Array.isArray(v.near) && v.near.length === 2 && v.near.every((x) => typeof x === "string")));
     case "set": return isName(v.id) && isName(v.key) && v.to !== undefined;
     case "move": return isName(v.id) && isSpot(v.at);
-    case "del": case "back": return names(v.ids);
+    case "del": case "back": case "both": return names(v.ids);
     case "rename": return isName(v.file) && isName(v.from) && isName(v.to);
     case "off": case "on": return names(v.changes);
     case "join": return isName(v.lane) && isSeen(v.with);

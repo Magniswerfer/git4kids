@@ -40,6 +40,8 @@ export type Op =
   | { o: "del"; ids: string[] }
   | { o: "back"; ids: string[] }
   | { o: "rename"; file: string; from: string; to: string }
+  /** Somebody had these two side by side and saved them like that: not two ideas for one place after all. */
+  | { o: "both"; ids: string[] }
   | { o: "off"; changes: string[] }
   | { o: "on"; changes: string[] }
   | { o: "join"; lane: string; with: Seen };
@@ -70,7 +72,9 @@ export type Did =
   | { k: "choose"; choice: string; what: string }
   | { k: "bring"; from: string }
   | { k: "keep"; lane: string; name: string }
-  | { k: "off" | "on"; of: string[] };
+  | { k: "off" | "on"; of: string[] }
+  /** Goes with the save just before it: what was waiting for a choice has a place of its own again. */
+  | { k: "room"; of: string[] };
 
 export interface Lane {
   id: string;

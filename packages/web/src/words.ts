@@ -75,6 +75,8 @@ export const W = {
   choiceIn: ["In {in}", "I {in}"],
   usedNow: ["in use now", "bruges nu"],
   use: ["Use {who}'s", "Brug {who}s"],
+  useIdea: ["Use this one", "Brug den her"],
+  keepIdea: ["Stay with this one", "Bliv ved den her"],
   keepUsing: ["Stay with {who}'s", "Bliv ved {who}s"],
   small: ["Small differences", "Små forskelle"],
   smallWhy: ["The newest number is used. Tap another one to use that instead.", "Det nyeste tal bruges. Tryk på et andet for at bruge det i stedet."],

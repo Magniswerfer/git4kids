@@ -221,7 +221,7 @@ export async function serveHub(o: HubOptions): Promise<HubRunning> {
       case "POST projects": {
         const a = readJson<{ name: string; kind: string; color?: string }>(body), kind = KINDS.includes(a.kind) ? a.kind : "code", id = newProjectId();
         enough(p);
-        piles.create(p.name, { id, kind, name: String(a.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || "?", color: COLORS.includes(a.color ?? "") ? a.color! : "blue", chapters: chaptersFor(p.lang) }, starter(kind, p.lang) as Map<string, Uint8Array>);
+        piles.create(p.name, { id, kind, name: String(a.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60) || "?", color: COLORS.includes(a.color ?? "") ? a.color! : "blue", chapters: chaptersFor(p.lang) }, starter(kind, p.lang, String(a.name ?? "")) as Map<string, Uint8Array>);
         people.addProject(id, p);
         return json({ id });
       }
