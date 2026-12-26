@@ -17,6 +17,7 @@
     "build": "npm run build -w @git4kids/web",
     "check": "tsc --noEmit -p . && tsc --noEmit -p packages/web",
     "test": "node --disable-warning=ExperimentalWarning --test \"packages/*/test/*.test.ts\"",
+    "test:browser": "npm run build && node --test packages/app/test/browser.mjs",
     "month": "node packages/core/test/month.ts",
     "g4k": "node --disable-warning=ExperimentalWarning packages/app/src/main.ts",
     "hub": "npm run build && node --disable-warning=ExperimentalWarning packages/hub/src/main.ts"
