@@ -4,6 +4,8 @@ Version history for kids, for Scratch, blocks and ordinary code. It runs entirel
 
 It is not Git with a friendlier face. It was designed from what kids need, and it works in another way underneath.
 
+![A Scratch game about a crab on the left page, and its logbook with a switch beside each step on the right page](docs/book.jpg)
+
 ## Try it
 
 You need [Node](https://nodejs.org) 22.18 or newer.
@@ -23,7 +25,8 @@ The language follows the computer, Danish or English, and can be changed in the 
 
 - Everything is saved by itself. There is no "commit" to remember.
 - The logbook writes down each step. Beside every step sits a switch. Off takes out *just that step*, and everything made after it stays.
-- To try something crazy, open a **try-out**: a tab, with its own folder. The project is not touched, and the try-out keeps up with it by itself. Keep it, or put it away. It is never thrown out.
+- To try something crazy, press **Try an idea**: it gets a tab and a folder of its own. The project is not touched, and the idea keeps up with it by itself. Keep it, or put it away. It is never thrown out.
+- **Undo** takes back the last thing you did, whatever it was: some typing, a switch, going back, keeping an idea.
 - When two people have worked on the same project, the two piles become one. It is a pile of changes, so that cannot fail.
 - If both changed the very same thing, the project **still works**: the newest is used, and a yellow note says that there are two ideas for the same place. Nobody is stopped, and it can be decided whenever they like.
 
@@ -58,6 +61,7 @@ That is six teams of each kind. Kids who are online or meet up after each sessio
 - A change is on the disk before the screen says "Saved". If the power goes halfway through, only the half-written end is repaired; the rest is read as it was.
 - Typing is noted in the browser on every key press and handed over about a second later. If the program or the browser dies, it is handed over next time.
 - Settings can point to a second place, such as a USB stick or a cloud folder, where everything is kept as well. If one copy is damaged, it is mended from the other.
+- Projects can be put away from the shelf, and come back whole.
 - Files git4kids does not understand are kept byte for byte.
 
 The tests kill the program while it writes and the browser while somebody types (`npm test`, `npm run test:browser`).
@@ -71,7 +75,7 @@ In Danish schools, pupils in *teknologiforståelse* keep a logbook of what they 
 | In the subject | Here |
 | --- | --- |
 | "Hvad har I besluttet? Hvorfor besluttede I dette? Hvad var det bedste og sværeste?" ([lesson plan, 6th grade](https://xn--tekforsget-6cb.dk/wp-content/uploads/2020/06/4.-FNs-verdensm%C3%A5l-prototype-6.-kl-SOM-FAG.pdf)) | "Get a question" offers these three word for word |
-| Pupils keep a design logbook of what they chose and what they dropped (same plan) | Keeping a try-out or putting it away asks "why?" once, and it can be skipped. The answer goes in the logbook |
+| Pupils keep a design logbook of what they chose and what they dropped (same plan) | Keeping an idea or putting it away asks "why?" once, and it can be skipped. The answer goes in the logbook |
 | "Hvilke fejl viste nye veje?", and pupils record sound, pictures and film and say briefly what they did ([lesson plan, 3rd grade](https://xn--tekforsget-6cb.dk/wp-content/uploads/2020/06/1.-Gakkede-robotter-3.-kl-SOM-FAG.pdf)) | Also among the questions; speak, draw, take a picture or film straight into the logbook |
 | Used at least at the start, in the middle and at the end ([lesson plan, 8th grade](https://xn--tekforsget-6cb.dk/wp-content/uploads/2020/09/Digital-adf%C3%A6rdsdesign-8.kl_.-dansk-15.09.20.pdf)) | Chapters, and a quiet reminder when a lot has been made and nothing written |
 | Supports the spoken presentation (6th grade) | "Show it to others" turns the logbook into a slide show; it can also be printed |
@@ -84,14 +88,15 @@ The [draft curriculum of June 2026](https://uvm.dk/media/n2vc3z2p/260624-fagplan
 | Git | git4kids |
 | --- | --- |
 | `commit`, `add`, `stash` | Happens by itself |
-| `branch`, `switch` | Try an idea. Each try-out is a folder of its own, so there is nothing to switch |
+| `branch`, `switch` | Try an idea. Each idea has a folder of its own, so there is nothing to switch |
+| a branch from an old commit | Try an idea from here, on any step |
 | `merge` | Keep it |
-| `rebase` | Not needed: a try-out follows the project by itself |
+| `rebase` | Not needed: an idea follows the project by itself |
 | `revert` | Switch the step off |
 | `reset` | Go back to here |
 | `cherry-pick` | Bring over to the project |
 | `diff`, `blame`, `log`, `grep` | Look at a step, who wrote what, the logbook, find |
-| `bisect` | When did it break? |
+| `bisect` | When did it break? Web pages, blocks and Scratch are tried on the page, and Python opens in a folder |
 | `tag` | Star this moment |
 | `clone`, `push`, `pull` | Take it with you, drop a friend's file on the shelf, or a hub |
 | fork and pull request | Make my own version, and offer your changes back (on a hub) |

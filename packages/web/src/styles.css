@@ -125,8 +125,8 @@ button.cover:hover { transform: translateY(-9px); }
 /* ------------------------------------------------ the logbook */
 .log-head { display: flex; align-items: center; gap: 2px; padding: 8px 10px 0 80px; }
 .log-tools { display: flex; flex-wrap: wrap; gap: 0 6px; padding: 0 10px 0 72px; } .log-tools .button { padding: 3px 8px; font-size: 15px; }
-.chapters { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 14px 8px 80px; }
-.chapters button { padding: 3px 11px; border: 0; border-radius: 14px; background: #dde7f0; font-size: 15px; }
+.chapters { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px 8px 80px; }
+.chapters button { padding: 3px 9px; border: 0; border-radius: 14px; background: #dde7f0; font-size: 15px; }
 .chapters button:hover { background: #c9d7e4; }
 .chapters button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 .chapters .edit { display: inline-grid; place-items: center; padding: 3px 8px; }

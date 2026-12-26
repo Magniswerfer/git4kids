@@ -81,7 +81,7 @@ test("a step that is switched off still says what it was, and so do the steps af
   press({ do: "star", lane: MAIN, name: "one" });
   write(code.replace("five", "FIVE HUNDRED"));
   const told = say();
-  assert.deepEqual(told.slice(1), ["changed five to FIVE in a.py", "changed FIVE to FIVE HUNDRED in a.py"]);
+  assert.deepEqual(told.slice(1), ["changed five to FIVE in a.py", "changed FIVE to “FIVE HUNDRED” in a.py"]);
   press({ do: "off", lane: MAIN, changes: steps()[1].changes });
   assert.deepEqual(say(), [told[0], `(all) ${told[1]}`, told[2]]);
   press({ do: "off", lane: MAIN, changes: steps()[2].changes });
@@ -150,7 +150,7 @@ test("each place gets a step of its own, and says what was done there", () => {
   write(read().replace("print(1)", "print(1, 2)"));
   write(read().replace("nine\n", "nine\nprint(9)\n"));
   write(read().replace("five", "FIVE"));
-  assert.deepEqual(say(), ["made the file a.py", "wrote print(1, 2) in a.py", "wrote print(9) in a.py", "changed five to FIVE in a.py"]);
+  assert.deepEqual(say(), ["made the file a.py", "wrote “print(1, 2)” in a.py", "wrote print(9) in a.py", "changed five to FIVE in a.py"]);
   press({ do: "page", page: { kind: "note", lane: MAIN, text: "because" } });
   write(read().replace("FIVE", "FIVE!"));
   assert.equal(say().length, 5, "what comes after a note is something new");
@@ -159,7 +159,7 @@ test("each place gets a step of its own, and says what was done there", () => {
 test("one changed line and one new line are not counted twice", () => {
   const { write, say } = make();
   write(code.replace("four\nfive\n", "four and more\nfive\nfive and a half\n"));
-  assert.equal(say()[1], "changed four to four and more in a.py and wrote five and a half in a.py");
+  assert.equal(say()[1], "changed four to “four and more” and wrote “five and a half” in a.py");
 });
 
 test("an idea can begin at any earlier moment, and the project stays where it is", () => {

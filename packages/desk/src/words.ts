@@ -23,6 +23,8 @@ const MANY: Record<Lang, Record<What, string>> = {
   da: { file: "filerne", sprite: "spritene", costume: "kostumerne", backdrop: "baggrundene", sound: "lydene", variable: "variablerne", list: "listerne", message: "beskederne", script: "scriptene", block: "blokkene", function: "funktionerne", comment: "kommentarerne" },
 };
 
+/** Several words in a row need marks around them, or nobody can see where they stop. */
+const q = (words: string): string => (/\s/.test(words) ? `“${words}”` : words);
 const n = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 const list = (parts: string[], and: string): string => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} ${and} ${parts.at(-1)}`);
 
@@ -38,7 +40,7 @@ export function sayFact(f: Fact, lang: Lang): string {
     case "redrawn": return f.what === "sound"
       ? (da ? `ændrede lyden ${f.name}${inside(f.in)}` : `changed the sound ${f.name}${inside(f.in)}`)
       : (da ? `tegnede ${w(f.what)[1]} ${f.name} om${inside(f.in)}` : `redrew the ${w(f.what)[1]} ${f.name}${inside(f.in)}`);
-    case "value": return da ? `ændrede ${f.from} til ${f.to}${inside(f.in)}` : `changed ${f.from} to ${f.to}${inside(f.in)}`;
+    case "value": return da ? `ændrede ${q(f.from)} til ${q(f.to)}${inside(f.in)}` : `changed ${q(f.from)} to ${q(f.to)}${inside(f.in)}`;
     case "blocks": {
       const p = da
         ? [f.added && `tilføjede ${n(f.added, "blok", "blokke")}`, f.removed && `fjernede ${n(f.removed, "blok", "blokke")}`, f.moved && `rettede på ${n(f.moved, "blok", "blokke")}`]
@@ -46,7 +48,7 @@ export function sayFact(f: Fact, lang: Lang): string {
       return `${list(p.filter(Boolean) as string[], da ? "og" : "and")}${inside(f.in)}`;
     }
     case "lines": {
-      if (f.text && !f.changed) return `${f.added ? (da ? "skrev" : "wrote") : da ? "slettede" : "deleted"} ${f.text}${inside(f.in)}`;
+      if (f.text && !f.changed) return `${f.added ? (da ? "skrev" : "wrote") : da ? "slettede" : "deleted"} ${q(f.text)}${inside(f.in)}`;
       const p = da
         ? [f.added && `skrev ${n(f.added, "linje", "linjer")}`, f.removed && `slettede ${n(f.removed, "linje", "linjer")}`, f.changed && `rettede ${n(f.changed, "linje", "linjer")}`]
         : [f.added && `wrote ${n(f.added, "line", "lines")}`, f.removed && `deleted ${n(f.removed, "line", "lines")}`, f.changed && `changed ${n(f.changed, "line", "lines")}`];
@@ -61,7 +63,7 @@ export function sayFact(f: Fact, lang: Lang): string {
         case "choose": return da ? "traf et valg" : "made a choice";
         case "room": return da ? "gav plads til begge idéer" : "made room for both ideas";
         case "bring": return da ? "hentede noget fra en idé" : "brought something over from an idea";
-        case "keep": return da ? `beholdt idéen ${d.name}` : `kept the idea ${d.name}`;
+        case "keep": return da ? `beholdt idéen ${q(d.name)}` : `kept the idea ${q(d.name)}`;
         case "off": return da ? "slukkede for en ændring" : "switched a change off";
         case "on": return da ? "tændte for en ændring igen" : "switched a change back on";
       }
@@ -75,7 +77,8 @@ export function sayFacts(facts: Fact[], lang: Lang, most = 3): string {
   // Undoing as you go is part of making something; it only needs saying when nothing else happened.
   const telling = facts.filter((f) => !(f.k === "did" && (f.did.k === "undo" || f.did.k === "redo")));
   const short = telling.length ? telling : facts.slice(0, 1);
-  const said: string[] = [];
+  // Where it was is said once, after the last thing in the same place: "changed 15 to 25 and -15 to -25 in Crab".
+  const said: { words: string; at?: string; value?: boolean }[] = [];
   let told = 0;
   for (let i = 0; i < short.length && said.length < most; i++) {
     const f = short[i];
@@ -85,11 +88,16 @@ export function sayFacts(facts: Fact[], lang: Lang, most = 3): string {
     if ((f.k === "new" || f.k === "gone") && same.length > 1) {
       const names = same.slice(0, 4).map((g) => (g as { name: string }).name), rest = same.length - names.length;
       const which = rest ? `${names.join(", ")} ${and} ${rest} ${da ? "mere" : "more"}` : list(names, and);
-      said.push(`${f.k === "new" ? (da ? "lavede" : "made the") : da ? "fjernede" : "took away the"} ${MANY[lang][f.what]} ${which}${f.in ? ` ${da ? "i" : "in"} ${f.in}` : ""}`);
-    } else said.push(sayFact(f, lang));
+      said.push({ words: `${f.k === "new" ? (da ? "lavede" : "made the") : da ? "fjernede" : "took away the"} ${MANY[lang][f.what]} ${which}`, at: f.in });
+    } else if (f.k === "did" || f.k === "renamed") said.push({ words: sayFact(f, lang) });
+    else {
+      const words = sayFact({ ...f, in: "" }, lang), last = said.at(-1), value = f.k === "value";
+      said.push({ words: value && last?.value && last.at === f.in ? words.slice(words.indexOf(" ") + 1) : words, at: f.in, value });
+    }
   }
+  const whole = said.map((s, i) => (s.at && said[i + 1]?.at !== s.at ? `${s.words} ${da ? "i" : "in"} ${s.at}` : s.words));
   const more = short.length - told;
-  return more > 0 ? `${said.join(", ")} ${da ? `og ${more} ting mere` : `and ${more} more ${more === 1 ? "thing" : "things"}`}` : list(said, and);
+  return more > 0 ? `${whole.join(", ")} ${da ? `og ${more} ting mere` : `and ${more} more ${more === 1 ? "thing" : "things"}`}` : list(whole, and);
 }
 
 export const upper = (s: string): string => s.slice(0, 1).toUpperCase() + s.slice(1);
