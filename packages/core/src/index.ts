@@ -6,3 +6,6 @@ export type { OpenChoice } from "./look.ts";
 export type { Shown, Things } from "./formats/format.ts";
 export { hashOf, hex, sha256, text, textOrNull, utf8, useHasher, concat, sameBytes } from "./bytes.ts";
 export { diffThings } from "./difftree.ts";
+export * from "./story.ts";
+export type { Part, Row, Media } from "./compare.ts";
+export { parentsOf } from "./difftree.ts";

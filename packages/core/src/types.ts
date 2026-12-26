@@ -58,7 +58,17 @@ export interface Change {
   ops: Op[];
   /** Made by saving files, so whoever made it had everything on show in front of them. */
   file?: true;
+  /** What the person pressed, when it was not simply making something. Only used for telling the story. */
+  did?: Did;
 }
+
+export type Did =
+  | { k: "undo" | "redo"; of: string[] }
+  | { k: "back"; to: number }
+  | { k: "choose"; choice: string; what: string }
+  | { k: "bring"; from: string }
+  | { k: "keep"; lane: string; name: string }
+  | { k: "off" | "on"; of: string[] };
 
 export interface Lane {
   id: string;

@@ -8,7 +8,7 @@ import { lookRaw } from "./look.ts";
 import type { OpenChoice } from "./look.ts";
 import { State, inOrder } from "./state.ts";
 import type { Store } from "./store.ts";
-import type { Change, Json, Lane, Op, Seen, Thing } from "./types.ts";
+import type { Change, Did, Json, Lane, Op, Seen, Thing } from "./types.ts";
 import { ROOT } from "./types.ts";
 
 export type Files = Map<string, Uint8Array>;
@@ -232,7 +232,7 @@ export class Project {
   keepTryOut(who: string, id: string, when = Date.now()): Change {
     const lane = this.lane(id);
     const into = lane.on ?? MAIN;
-    const c = this.write(into, who, [{ o: "join", lane: id, with: this.view(id).seen }], this.view(into).seen, when);
+    const c = this.write(into, who, [{ o: "join", lane: id, with: this.view(id).seen }], this.view(into).seen, when, { k: "keep", lane: id, name: lane.name });
     this.setLane(who, { ...lane, is: "kept" });
     return c;
   }
@@ -271,7 +271,7 @@ export class Project {
         else if (op.o === "rename") ops.push(op);
       }
     }
-    return ops.length ? this.act(into, who, ops, when) : null;
+    return ops.length ? this.act(into, who, ops, when, { k: "bring", from }) : null;
   }
 
   // ------------------------------------------------------------------ views
@@ -408,9 +408,10 @@ export class Project {
 
   // ----------------------------------------------------------------- saving
 
-  private write(lane: string, who: string, ops: Op[], seen: Seen, when: number, blobs: Uint8Array[] = []): Change {
+  private write(lane: string, who: string, ops: Op[], seen: Seen, when: number, did?: Did): Change {
     const c = this.draft(lane, who, ops, seen, when);
-    this.keep({ t: "change", c }, blobs);
+    if (did) c.did = did;
+    this.keep({ t: "change", c });
     return c;
   }
 
@@ -426,8 +427,8 @@ export class Project {
   }
 
   /** Writes steps straight into a lane: how choices are answered. */
-  act(lane: string, who: string, ops: Op[], when = Date.now()): Change {
-    return this.write(lane, who, ops, this.view(lane).seen, when);
+  act(lane: string, who: string, ops: Op[], when = Date.now(), did?: Did): Change {
+    return this.write(lane, who, ops, this.view(lane).seen, when, did);
   }
 
   /**
@@ -613,12 +614,37 @@ export class Project {
 
   // ----------------------------------------------------- switches and choices
 
-  switchOff(laneId: string, who: string, changes: string[], when = Date.now()): Change {
-    return this.act(laneId, who, [{ o: "off", changes }], when);
+  switchOff(laneId: string, who: string, changes: string[], when = Date.now(), did: Did = { k: "off", of: changes }): Change {
+    return this.act(laneId, who, [{ o: "off", changes }], when, did);
   }
 
-  switchOn(laneId: string, who: string, changes: string[], when = Date.now()): Change {
-    return this.act(laneId, who, [{ o: "on", changes }], when);
+  switchOn(laneId: string, who: string, changes: string[], when = Date.now(), did: Did = { k: "on", of: changes }): Change {
+    return this.act(laneId, who, [{ o: "on", changes }], when, did);
+  }
+
+  /** Takes back this person's own latest work, and nobody else's. */
+  undo(laneId: string, who: string, when = Date.now()): Change | null {
+    const c = this.latestBy(laneId, who);
+    return c ? this.switchOff(laneId, who, [c.id], when, { k: "undo", of: [c.id] }) : null;
+  }
+
+  /** What Redo would bring back: the last thing undone, as long as nothing new was made since. */
+  undone(laneId: string, who: string): string[] | null {
+    const v = this.view(laneId);
+    const back = new Set<string>();
+    for (let i = v.changes.length - 1; i >= 0; i--) {
+      const c = v.changes[i];
+      if (c.who !== who || laneOf(c.stream) !== laneId || v.off.has(c.id)) continue;
+      if (c.did?.k === "redo") { c.did.of.forEach((x) => back.add(x)); continue; }
+      if (c.did?.k !== "undo") return null;
+      if (c.did.of.some((x) => !back.has(x))) return c.did.of;
+    }
+    return null;
+  }
+
+  redo(laneId: string, who: string, when = Date.now()): Change | null {
+    const of = this.undone(laneId, who);
+    return of ? this.switchOn(laneId, who, of, when, { k: "redo", of }) : null;
   }
 
   /** Makes a lane look the way it did then. Everything since is switched off, not lost. */
@@ -631,7 +657,7 @@ export class Project {
     const ops: Op[] = [];
     if (off.length) ops.push({ o: "off", changes: off });
     if (on.length) ops.push({ o: "on", changes: on });
-    return ops.length ? this.act(laneId, who, ops, when) : null;
+    return ops.length ? this.act(laneId, who, ops, when, { k: "back", to: then.changes.at(-1)?.when ?? 0 }) : null;
   }
 
   choices(laneId: string): OpenChoice[] {
@@ -643,7 +669,7 @@ export class Project {
     const c = this.choices(laneId).find((x) => x.id === choiceId);
     if (!c) return null;
     const ops: Op[] = typeof pick === "number" ? c.picks[pick] : [{ o: "set", id: c.thing, key: c.key, to: pick.value }];
-    return ops ? this.act(laneId, who, ops, when) : null;
+    return ops ? this.act(laneId, who, ops, when, { k: "choose", choice: c.id, what: c.kind }) : null;
   }
 
   // ---------------------------------------------------------------- logbook
