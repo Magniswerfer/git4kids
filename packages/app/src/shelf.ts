@@ -5,13 +5,15 @@ import * as path from "node:path";
 import { MAIN, goodRecord, Project, formatKind, hashOf, likeness } from "@git4kids/core";
 import type { Files, Info } from "@git4kids/core";
 import { FileStore, openPile } from "@git4kids/core/node";
-import { openSb3 } from "@git4kids/core/scratch";
+import { marksOfSb3, openSb3 } from "@git4kids/core/scratch";
 import { card, safeName } from "@git4kids/desk";
-import type { Card } from "@git4kids/desk/types";
+import type { Card, Found } from "@git4kids/desk/types";
 import { Folder } from "./folder.ts";
 import type { Home } from "./home.ts";
 
-export interface News { project: string; what: "changed" | "folder" | "downloads" | "new"; lane?: string; text?: string }
+export interface News { project: string; what: "changed" | "folder" | "downloads" | "found" | "new"; lane?: string; text?: string }
+
+type Hit = { project: Project; lane: string; name: string; sure: boolean };
 
 const newId = (): string => randomBytes(8).toString("hex");
 
@@ -24,6 +26,7 @@ export class Shelf {
   tell: (n: News) => void = () => {};
   private opened = Date.now();
   private fetched = new Map<string, string>();
+  private asking = new Map<string, Found & { at: string }>();
 
   constructor(home: Home) {
     this.home = home;
@@ -203,8 +206,9 @@ export class Shelf {
   }
 
   /**
-   * Scratch in the browser saves to Downloads as "Game (3).sb3". If it grew out of one of our
-   * projects, it is taken in as a new save. The file itself is left alone.
+   * Scratch in the browser saves to Downloads as "Game (3).sb3". If it is certain that it grew out of one
+   * of our projects, it is taken in as a new save. If it only looks like it, somebody is asked, some time.
+   * The file itself is left alone.
    */
   private fetchDownloads(): void {
     for (const f of fs.readdirSync(this.home.downloadsDir)) {
@@ -215,25 +219,57 @@ export class Shelf {
       const bytes = new Uint8Array(fs.readFileSync(at));
       if (!openSb3(bytes)) continue;
       this.fetched.set(at, mark);
-      const hit = this.belongsTo(bytes);
+      const hit = this.belongsTo(f, bytes);
       if (!hit) continue;
-      const r = hit.project.save(hit.lane, new Map([[hit.name, bytes]]), { who: this.home.settings.who || "?" });
-      if (r.is !== "saved") continue;
-      this.outAgain(hit.project.info.id);
-      this.after(hit.project.info.id);
-      this.tell({ project: hit.project.info.id, what: "downloads", lane: hit.lane, text: f });
+      if (hit.sure) { this.takeInto(hit, bytes); continue; }
+      if (hit.project.grewFrom(hit.lane, new Map([[hit.name, bytes]])).exact) continue;
+      const id = hashOf(at).slice(0, 12);
+      this.asking.set(id, { id, file: f, project: hit.project.info.id, name: hit.project.info.name, at });
+      this.tell({ project: hit.project.info.id, what: "found", text: f });
     }
   }
 
-  belongsTo(bytes: Uint8Array): { project: Project; lane: string; name: string } | null {
-    let best: { project: Project; lane: string; name: string } | null = null, most = 0.5;
+  private takeInto(hit: Hit, bytes: Uint8Array): void {
+    const id = hit.project.info.id;
+    this.takeIn(id, true);
+    if (hit.project.save(hit.lane, new Map([[hit.name, bytes]]), { who: this.home.settings.who || "?" }).is !== "saved") return;
+    this.outAgain(id);
+    this.after(id);
+    this.tell({ project: id, what: "downloads", lane: hit.lane, text: hit.project.info.name });
+  }
+
+  found(): Found[] { return [...this.asking.values()].filter((f) => this.projects.has(f.project)).map(({ at: _, ...f }) => f); }
+
+  /** What to do with a file somebody was asked about. Returns the project it went into. */
+  settle(id: string, what: "here" | "own" | "leave", make: (name: string, bytes: Uint8Array) => Project): string | null {
+    const f = this.asking.get(id);
+    this.asking.delete(id);
+    if (!f || what === "leave") return null;
+    const bytes = new Uint8Array(fs.readFileSync(f.at));
+    if (what === "own") return make(f.file, bytes).info.id;
+    const hit = this.belongsTo(f.file, bytes, f.project);
+    if (hit) this.takeInto(hit, bytes);
+    return f.project;
+  }
+
+  /**
+   * Which project does a Scratch file belong to? Two games that began the same way look much the same,
+   * so looking like it is not enough. It has to hold something that was made in this project. And while
+   * nothing has been made in it yet, the file has to have its name.
+   */
+  belongsTo(file: string, bytes: Uint8Array, only?: string): Hit | null {
+    let best: Hit | null = null, most = only ? 0 : 0.5;
     for (const p of this.projects.values()) for (const l of p.lanes.values()) {
-      if (l.is !== "open") continue;
+      if (l.is !== "open" || (only && p.info.id !== only)) continue;
       for (const [name, b] of p.filesAt(l.id)) {
         if (!/\.sb3$/i.test(name)) continue;
         const like = likeness(b, bytes, "scratch");
-        if (like > most) { most = like; best = { project: p, lane: l.id, name }; }
+        if (like > most) { most = like; best = { project: p, lane: l.id, name, sure: false }; }
       }
+    }
+    if (best) {
+      const own = best.project.ownMarks(), here = marksOfSb3(bytes), bare = (s: string) => s.replace(/\.sb3$/i, "").replace(/\s*\(\d+\)$/, "").trim().toLowerCase();
+      best.sure = own.size ? [...here].some((x) => own.has(x)) : [best.name, best.project.info.name].some((n) => bare(n) === bare(file));
     }
     return best;
   }

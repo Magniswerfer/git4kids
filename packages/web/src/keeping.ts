@@ -66,10 +66,14 @@ export function useKeeping(project: string, lane: string, name: string, sheet: R
 
   const catchUp = async () => {
     const j = job.current;
-    if (j.dirty || j.busy || j.gone || !sheet.current?.calm()) return;
+    if (j.gone || !sheet.current) return;
+    // Not now, then: right after the save that is under way. Whatever is new must not be forgotten.
+    if (j.dirty || j.busy) { j.woven = true; return; }
+    if (!sheet.current.calm()) { setTimeout(() => { if (!j.gone) void catchUp().catch(() => {}); }, 700); return; }
     const before = sheet.current.read();
     const { text, moment } = await fetchNow();
-    if (j.dirty || j.busy || j.gone || sheet.current?.read() !== before) return;
+    if (j.gone || !sheet.current) return;
+    if (j.dirty || j.busy || sheet.current.read() !== before) { j.woven = true; return; }
     j.base = moment;
     j.woven = false;
     j.sent = text;

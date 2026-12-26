@@ -64,7 +64,7 @@ export interface Said { k: string; t: string; line?: number; file?: string }
 
 /** Shows a page in the closed room, and what it says on the console. */
 export function Room({ page, title, onGo }: { page: string | null; title: string; onGo?: (to: string) => void }) {
-  const frame = useRef<HTMLIFrameElement>(null), [said, setSaid] = useState<Said[]>([]);
+  const { t } = useT(), frame = useRef<HTMLIFrameElement>(null), [said, setSaid] = useState<Said[]>([]);
   const now = useRef(page), go = useRef(onGo);
   now.current = page;
   go.current = onGo;
@@ -84,7 +84,7 @@ export function Room({ page, title, onGo }: { page: string | null; title: string
   return (
     <div className="room">
       <iframe key={turn} ref={frame} title={title} src="/run.html" sandbox="allow-scripts allow-modals allow-pointer-lock" />
-      {said.length > 0 && <pre className="said">{said.map((s, i) => <div key={i} className={s.k}>{s.k === "error" && s.line ? `${s.file ? `${s.file}, ` : ""}${s.line}: ` : ""}{s.t}</div>)}</pre>}
+      {said.length > 0 && <pre className="said">{said.map((s, i) => <div key={i} className={s.k}>{s.k !== "error" || !s.line ? s.t : s.file ? t("lineIn", { file: s.file, n: s.line, what: s.t }) : t("lineOnly", { n: s.line, what: s.t })}</div>)}</pre>}
     </div>
   );
 }
@@ -113,7 +113,7 @@ export async function webPage(project: string, lane: string, start: string, at?:
     return out;
   };
   if (!names.includes(start)) return "";
-  const dec = new TextDecoder(), doc = new DOMParser().parseFromString(dec.decode(await file(start)), "text/html");
+  const dec = new TextDecoder(), source = dec.decode(await file(start)).replace(/\r\n?/g, "\n"), doc = new DOMParser().parseFromString(source, "text/html");
   for (const l of doc.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"][href]')) {
     const n = find(l.getAttribute("href"));
     if (!n) continue;
@@ -122,10 +122,19 @@ export async function webPage(project: string, lane: string, start: string, at?:
     l.replaceWith(s);
   }
   for (const s of doc.querySelectorAll("style")) s.textContent = await css(s.textContent, dir);
-  for (const s of doc.querySelectorAll<HTMLScriptElement>("script[src]")) {
+  // Named after the file, so that a mistake is reported where it was made. A script in the page itself
+  // gets as many empty lines before it as there are lines above it in the file.
+  const named = (code: string, n: string) => `data:text/javascript;base64,${toBase64(new TextEncoder().encode(`${code}\n//# sourceURL=${encodeURI(n)}`))}`;
+  let from = 0;
+  for (const s of doc.querySelectorAll<HTMLScriptElement>("script")) {
     const n = find(s.getAttribute("src"));
-    // Named after the file, so that a mistake is reported where it was made.
-    if (n) s.setAttribute("src", `data:text/javascript;base64,${toBase64(new TextEncoder().encode(`${dec.decode(await file(n))}\n//# sourceURL=${encodeURI(n)}`))}`);
+    if (n) s.setAttribute("src", named(dec.decode(await file(n)), n));
+    else if (!s.hasAttribute("src") && s.text.trim() && /^$|javascript|^module$/i.test(s.type)) {
+      const i = Math.max(source.indexOf(s.text, from), 0);
+      from = i + s.text.length;
+      s.setAttribute("src", named("\n".repeat(source.slice(0, i).split("\n").length - 1) + s.text, start));
+      s.textContent = "";
+    }
   }
   for (const e of doc.querySelectorAll("[src]:not(script)")) { const n = find(e.getAttribute("src")); if (n) e.setAttribute("src", await url(n)); }
   for (const a of doc.querySelectorAll("a[href]")) { const n = find(a.getAttribute("href")); if (n && /^html?$/.test(extOf(n))) { a.setAttribute("href", "#"); a.setAttribute("data-g4k-go", n); } }

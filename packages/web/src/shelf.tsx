@@ -1,9 +1,9 @@
 // The shelf of exercise books, and the first time somebody opens it.
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import type { Card, Hello } from "@git4kids/desk/types";
+import type { Card, Found, Hello } from "@git4kids/desk/types";
 import { upper } from "@git4kids/desk/words";
-import { bytesOf, call, changed, post, toBase64, useData, usePress } from "./api.ts";
+import { bytesOf, call, changed, post, toBase64, useData, useNews, usePress } from "./api.ts";
 import { useHello } from "./hello.ts";
 import { HubShelf } from "./hub.tsx";
 import { People, Settings } from "./settings.tsx";
@@ -61,6 +61,29 @@ export async function takeFiles(files: File[], go: (at: string) => void, t: Retu
   }
 }
 
+/** What the program finds in Downloads is told wherever somebody happens to be. */
+export function Heard() {
+  const { t } = useT();
+  useNews((n) => { if (n.what === "downloads") tell(t("gotDownload", { name: n.text ?? "" })); if (n.what === "found") changed("found"); });
+  return null;
+}
+
+/** A file in Downloads that could be this project, or a friend's that began the same way. It can wait. */
+export function FoundNote({ project }: { project?: string }) {
+  const { t } = useT(), hello = useHello(), [, go] = useLocation(), { press, busy, error } = usePress();
+  const { data } = useData<Found[]>(hello.place === "here" && hello.downloads ? "found" : null);
+  const say = (f: Found, what: "here" | "own" | "leave") => press(async () => {
+    const r = await post<{ id: string | null }>("found", { id: f.id, what });
+    for (const at of ["found", "cards", `p/${f.project}`]) changed(at);
+    if (what !== "leave") tell(t("tookIn"));
+    if (what === "own" && r.id) go(`/p/${r.id}`);
+  });
+  return <>{data?.filter((f) => !project || f.project === project).map((f) => (
+    <div key={f.id} className="notice"><span>{t("foundOne", { file: f.file, name: f.name })}</span>
+      <Button disabled={busy} onClick={() => say(f, "here")}>{t("foundHere", { name: f.name })}</Button><Button disabled={busy} onClick={() => say(f, "own")}>{t("foundOwn")}</Button><Button look="quiet" disabled={busy} onClick={() => say(f, "leave")}>{t("foundLeave")}</Button></div>
+  ))}<Trouble error={error} /></>;
+}
+
 export function Shelf() {
   const { t, oops, lang } = useT(), hello = useHello(), [, go] = useLocation();
   const { data: all, error } = useData<Card[]>("cards");
@@ -80,6 +103,7 @@ export function Shelf() {
       <main className="shelf">
         <Trouble error={error} />
         {hello.warnings?.includes("second") && <p className="notice">{t("secondBad")}</p>}
+        <FoundNote />
         <div className="boards">
           {cards?.map((c) => <Cover key={c.id} card={c} onClick={() => go(`/p/${c.id}`)} />)}
           {cards && <button type="button" className="cover blank" onClick={() => setOpen("new")}><Icon name="plus" size={34} /><b>{t("newProject")}</b></button>}

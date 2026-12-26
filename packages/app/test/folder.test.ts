@@ -158,7 +158,7 @@ test("Scratch in the browser: saves in Downloads find their own way home", () =>
   delete assets["project.json"];
   json.targets[1].x = 77;
   json.targets[1].name = "Crabby";
-  const at = path.join(process.env.GIT4KIDS_DOWNLOADS, "Something else (3).sb3");
+  const at = path.join(process.env.GIT4KIDS_DOWNLOADS, "Crab (3).sb3");
   fs.writeFileSync(at, packSb3(json, assets));
   const old = new Date(Date.now() - 5000);
   fs.utimesSync(at, old, old);
@@ -166,6 +166,103 @@ test("Scratch in the browser: saves in Downloads find their own way home", () =>
   assert.equal(openSb3(p.filesAt(MAIN).get(name)!)!.json.targets[1].name, "Crabby");
   assert.ok(fs.existsSync(at), "the download itself is left alone");
   delete process.env.GIT4KIDS_DOWNLOADS;
+});
+
+test("two games that began the same way: the friend's one is not taken for mine", () => {
+  const { shelf, home, dir } = computer();
+  const downloads = process.env.GIT4KIDS_DOWNLOADS = path.join(dir, "Downloads");
+  fs.mkdirSync(downloads);
+  home.set({ downloads: true });
+  const files = starter("scratch", "en", "Pirate"), [name, bytes] = [...files][0];
+  const p = shelf.create("Ada", "Pirate", "scratch", "red", files);
+  const say = (json: any, id: string, words: string) => { json.targets[1].blocks[id] = { opcode: "looks_say", next: null, parent: null, inputs: { MESSAGE: [1, [10, words]] }, fields: {}, shadow: false, topLevel: true, x: 300, y: 300 }; };
+  const save = (at: string, from: Uint8Array, id: string, words: string): Uint8Array => {
+    const { json, files: assets } = openSb3(from)!;
+    delete assets["project.json"];
+    say(json, id, words);
+    const b = packSb3(json, assets);
+    fs.writeFileSync(at, b);
+    fs.utimesSync(at, new Date(Date.now() - 5000), new Date(Date.now() - 5000));
+    return b;
+  };
+  const words = () => JSON.stringify(openSb3(p.filesAt(MAIN).get(name)!)!.json.targets[1].blocks);
+  const heard: string[] = [];
+  shelf.tell = (n) => heard.push(n.what);
+
+  const mine = save(path.join(downloads, "Pirate.sb3"), bytes, "myOwnBlockNumberOne1", "mine");
+  shelf.tick();
+  assert.match(words(), /mine/, "the first save is known by its name");
+  save(path.join(downloads, "Bos pirate game.sb3"), bytes, "blockThatBoMadeHere1", "by Bo");
+  const before = p.view(MAIN).seen;
+  shelf.tick();
+  assert.deepEqual(p.view(MAIN).seen, before, "nothing is done to my game");
+  assert.deepEqual(shelf.found().map((f) => [f.file, f.name]), [["Bos pirate game.sb3", "Pirate"]]);
+  assert.ok(heard.includes("found"));
+  shelf.tick();
+  assert.equal(shelf.found().length, 1, "asked once");
+  // The same name does not help, once there is something of my own in the project.
+  save(path.join(downloads, "Pirate (1).sb3"), bytes, "blockThatCleoMadeToo", "by Cleo");
+  shelf.tick();
+  assert.deepEqual(p.view(MAIN).seen, before);
+  // But whatever holds something I made is mine, whatever it is called.
+  save(path.join(downloads, "FINAL final.sb3"), mine, "myOwnBlockNumberTwo2", "more of mine");
+  shelf.tick();
+  assert.match(words(), /more of mine/);
+
+  const [bo, cleo] = shelf.found();
+  const own = shelf.settle(bo.id, "own", (n, b) => shelf.create("Ada", n.replace(".sb3", ""), "scratch", "blue", new Map([[n, b]])));
+  assert.equal(shelf.get(own!)!.info.name, "Bos pirate game");
+  assert.doesNotMatch(words(), /by Bo/);
+  shelf.settle(cleo.id, "here", () => { throw new Error("no"); });
+  assert.match(words(), /by Cleo/);
+  assert.match(words(), /more of mine/, "and nothing of mine makes way for it");
+  assert.equal(shelf.found().length, 0);
+  delete process.env.GIT4KIDS_DOWNLOADS;
+});
+
+test("undone in the project, but still open in Thonny: saving it there keeps it, all of it", () => {
+  for (const more of ["", "print('more')\n"]) {
+    const { shelf } = computer();
+    const { p, dir, id } = make(shelf, { "guess.py": "import random\n" });
+    const at = path.join(dir, "guess.py");
+    for (const t of ["import random\na = 1\n", "import random\na = 1\nb = 2\n"]) { fs.writeFileSync(at, t); shelf.takeIn(id, true); }
+    for (let i = 0; i < 3; i++) act(p, "Ada", { do: "undo", lane: MAIN });
+    shelf.after(id);
+    assert.equal(fs.existsSync(at), false);
+    const text = `import random\na = 1\nb = 2\n${more}`;
+    fs.writeFileSync(at, text);
+    shelf.takeIn(id, true);
+    assert.equal(fs.existsSync(at) && fs.readFileSync(at, "utf8"), text);
+    assert.equal(say(p, "guess.py"), text);
+    shelf.takeIn(id, true);
+    assert.equal(fs.readFileSync(at, "utf8"), text, "and it stays");
+    // Taking it away on the page is still possible.
+    act(p, "Ada", { do: "file-gone", lane: MAIN, name: "guess.py" });
+    shelf.after(id);
+    shelf.takeIn(id, true);
+    assert.equal(fs.existsSync(at), false);
+  }
+});
+
+test("Thonny has had it open since long ago, while a lot was written on the page", () => {
+  const { shelf } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "start = 1\n" });
+  const at = path.join(dir, "a.py");
+  const write = (t: string) => { p.save(MAIN, new Map([["a.py", enc.encode(t)]]), { who: "Ada", base: p.view(MAIN).seen }); shelf.after(id); };
+  write(`${say(p, "a.py")}early = 2\n`);
+  const early = p.view(MAIN).changes.at(-1)!.id;
+  const opened = fs.readFileSync(at, "utf8");
+  for (let i = 0; i < 12; i++) write(`${say(p, "a.py")}late${i} = ${i}\n`);
+  act(p, "Ada", { do: "off", lane: MAIN, changes: [early] });
+  shelf.after(id);
+  const now = say(p, "a.py");
+  assert.doesNotMatch(now, /early/);
+  fs.writeFileSync(at, `${opened}thonny = 3\n`);
+  shelf.takeIn(id, true);
+  const got = say(p, "a.py");
+  for (let i = 0; i < 12; i++) assert.match(got, new RegExp(`late${i} =`), "what was written on the page stays");
+  assert.match(got, /thonny = 3/);
+  assert.doesNotMatch(got, /early/, "and what was switched off stays off");
 });
 
 test("the disk dies: everything comes back from the second copy", () => {

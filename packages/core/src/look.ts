@@ -186,7 +186,8 @@ function decideGone(state: State, raw: Raw): Set<string> {
       let kept = verdict.get(del.ids);
       if (kept === undefined) verdict.set(del.ids, (kept = state.saved(del)));
       if (!kept) { dead = true; continue; }
-      const instead = node.kind === "line" ? inItsPlace(state, del) : [];
+      const worker = del.ids.map((id) => state.nodes.get(id)).find((n) => n?.toucher && !saw(del.by, n.toucher) && n.toucher.id !== del.by.id)?.toucher;
+      const instead = node.kind === "line" ? inItsPlace(state, del, worker) : [];
       if (!instead.length) {
         if (!asked.has(del.ids)) raw.notes.push({ k: "kept", thing: node.id, with: { by: del.by.id } });
         asked.add(del.ids);
@@ -196,7 +197,6 @@ function decideGone(state: State, raw: Raw): Set<string> {
       dead = true;
       if (asked.has(del.ids)) continue;
       asked.add(del.ids);
-      const worker = del.ids.map((id) => state.nodes.get(id)).find((n) => n?.toucher && !saw(del.by, n.toucher) && n.toucher.id !== del.by.id)?.toucher;
       if (!worker || worker.who === del.by.who) continue;
       const over = instead.filter((id) => { const n = state.nodes.get(id)!; return n.addedBy.id === del.by.id && !n.dels.length; });
       raw.choices.push({
@@ -220,13 +220,13 @@ function decideGone(state: State, raw: Raw): Set<string> {
 }
 
 /** If the remover wrote something new in its place, their version is the one that works on its own. */
-function inItsPlace(state: State, del: { by: Change; ids: string[] }): string[] {
+function inItsPlace(state: State, del: { by: Change; ids: string[] }, worker?: Change): string[] {
   const first = state.nodes.get(del.ids[0]), last = state.nodes.get(del.ids[del.ids.length - 1]);
   const list = first && state.listOf(first);
   if (!list || !last) return [];
   const mine = (id: string | undefined): id is string => {
     const n = id === undefined ? undefined : state.nodes.get(id);
-    return !!n && !n.ghost && n.addedBy.who === del.by.who && n.addedBy.stream === del.by.stream && Math.abs(n.addedBy.n - del.by.n) <= 40 && !del.ids.includes(n.id);
+    return !!n && !n.ghost && n.addedBy.who === del.by.who && n.addedBy.stream === del.by.stream && Math.abs(n.addedBy.n - del.by.n) <= 40 && !(worker && saw(worker, n.addedBy)) && !del.ids.includes(n.id);
   };
   const out: string[] = [];
   // What is switched off is not there: look past it.

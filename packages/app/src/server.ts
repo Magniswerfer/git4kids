@@ -35,6 +35,14 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
     warnings: [...shelf.warnings, ...hubNews()],
   });
 
+  /** A project made out of one file. */
+  const ofItsOwn = (name: string, bytes: Uint8Array) => {
+    const kind = /\.sb3$/i.test(name) ? "scratch" : /\.(blocks|blockly)$/i.test(name) ? "blocks" : /\.html?$/i.test(name) ? "web" : "code";
+    const p = shelf.create(home.settings.who || "?", name.replace(/\.[^.]*$/, "").replace(/\s*\(\d+\)$/, "").slice(0, 60), kind, colorFor(name + shelf.projects.size), new Map([[name, bytes]]), chaptersFor(home.settings.lang));
+    shelf.after(p.info.id);
+    return p;
+  };
+
   async function api(req: http.IncomingMessage, url: URL): Promise<Reply> {
     const parts = url.pathname.split("/").slice(2).map(decodeURIComponent), method = req.method ?? "GET";
     const body = method === "GET" ? new Uint8Array() : await bodyOf(req);
@@ -76,16 +84,18 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
         // One door for anything a kid drops on the shelf: a friend's pile, or a Scratch file.
         const name = safeName(url.searchParams.get("name") ?? "file");
         if (looksLikePile(body)) { const r = shelf.take(body); return json({ id: r.project.info.id, news: r.news }); }
-        const hit = shelf.belongsTo(body);
-        if (hit) {
+        const hit = shelf.belongsTo(name, body);
+        if (hit?.sure) {
           const r = hit.project.save(hit.lane, new Map([[hit.name, body]]), { who });
           shelf.after(hit.project.info.id);
           return json({ id: hit.project.info.id, is: r.is, moment: r.moment, lane: hit.lane, name: hit.name });
         }
-        const kind = /\.sb3$/i.test(name) ? "scratch" : /\.(blocks|blockly)$/i.test(name) ? "blocks" : /\.html?$/i.test(name) ? "web" : "code";
-        const p = shelf.create(who, name.replace(/\.[^.]*$/, "").replace(/\s*\(\d+\)$/, "").slice(0, 60), kind, colorFor(name + shelf.projects.size), new Map([[name, body]]), chaptersFor(home.settings.lang));
-        shelf.after(p.info.id);
-        return json({ id: p.info.id });
+        return json({ id: ofItsOwn(name, body).info.id });
+      }
+      case "GET found": return json(shelf.found());
+      case "POST found": {
+        const a = readJson<{ id: string; what: "here" | "own" | "leave" }>(body);
+        return json({ id: shelf.settle(a.id, a.what, ofItsOwn) });
       }
       case "POST shelf": {
         const { id, away } = readJson<{ id: string; away: boolean }>(body);
@@ -97,8 +107,8 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
         return json({ id: shelf.adopt(who, dir).info.id });
       }
       case "POST hub": {
-        const a = readJson<{ do: "join"; url: string; code: string; name: string; word: string } | { do: "leave" } | { do: "fetch"; id: string }>(body);
-        if (a.do === "join") await joinHub(home, a.url, a.code, a.name, a.word);
+        const a = readJson<{ do: "join"; url: string; code: string; name: string; word: string; fresh?: boolean } | { do: "leave" } | { do: "fetch"; id: string }>(body);
+        if (a.do === "join") await joinHub(home, a.url, a.code, a.name, a.word, a.fresh, home.settings.lang);
         else if (a.do === "fetch") await fetchFrom(shelf, a.id);
         else leaveHub(home);
         return json(hello());

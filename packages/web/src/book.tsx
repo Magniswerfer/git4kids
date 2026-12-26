@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import type { LaneInfo, Overview, Part } from "@git4kids/desk/types";
-import { act, call, changed, download, post, useData, useNews, usePress } from "./api.ts";
+import { act, call, changed, download, post, useData, usePress } from "./api.ts";
 import { Choices } from "./choices.tsx";
 import { useHello } from "./hello.ts";
 import { HubPanel, LookOnly } from "./hub.tsx";
@@ -11,7 +11,7 @@ import type { Keeping } from "./keeping.ts";
 import { Logbook } from "./logbook.tsx";
 import { Parts } from "./parts.tsx";
 import { People } from "./settings.tsx";
-import { CoverPick, takeFiles } from "./shelf.tsx";
+import { CoverPick, FoundNote, takeFiles } from "./shelf.tsx";
 import { Stage } from "./stage.tsx";
 import { Button, Dialog, DropZone, Face, Field, Trouble, tell } from "./ui.tsx";
 import { useT } from "./words.ts";
@@ -25,7 +25,6 @@ export function Book({ id, lane }: { id: string; lane: string }) {
   const { press, busy, error: bad } = usePress();
   const toLane = (l: string) => go(l === "main" ? `/p/${id}` : `/p/${id}/${l}`);
   useEffect(() => { if (o) document.title = o.info.name; }, [o?.info.name]);
-  useNews((n) => { if (n.project === id && n.what === "downloads") tell(t("gotDownload")); });
   if (error && !o) return <div className="lost"><Trouble error={error} /><Button onClick={() => go("/")}>{t("back")}</Button></div>;
   if (!o) return null;
   const readOnly = o.look === true, trying = lane !== "main";
@@ -62,6 +61,7 @@ export function Book({ id, lane }: { id: string; lane: string }) {
           <section className="page project" aria-label={t("project")}>
             {trying && <Trying lane={o.lane} readOnly={readOnly} onKeep={() => setOpen("keep")} onAside={() => setOpen("aside")} onLook={() => setOpen("different")} onReopen={() => press(() => act(id, { do: "reopen", lane }))} />}
             {readOnly && <LookOnly id={id} />}
+            <FoundNote project={id} />
             {(o.choices > 0 || o.small > 0) && !readOnly && (
               <p className={o.choices ? "notice choice-note" : "notice small-note"}><span>{o.choices ? <><b>{o.choices === 1 ? t("choices1") : t("choicesN", { n: o.choices })}.</b> {t("choicesWhy")}</> : t("smallNote")}</span><Button onClick={() => setOpen("choices")}>{t("choicesLook")}</Button></p>
             )}
@@ -114,7 +114,7 @@ function Try({ id, lane, onClose, onMade }: { id: string; lane: string; onClose:
     <Dialog title={t("tryIdea")} onClose={onClose} foot={<><small>{t("devBranch")}</small><span className="space" /><Button look="main" type="submit" form="try" disabled={busy || !name.trim()}>{t("tryStart")}</Button></>}>
       <form id="try" onSubmit={(e) => { e.preventDefault(); if (name.trim()) press(async () => { const r = await act(id, { do: "try", lane, name }); onClose(); onMade(r.lane!); }); }}>
         <Field label={t("tryName")} placeholder={t("tryNameHint")} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus />
-        <p>{t("tryWhy")}</p>
+        <p>{t("tryWhy")} {t("tryNews")}</p>
         <Trouble error={error} />
       </form>
     </Dialog>

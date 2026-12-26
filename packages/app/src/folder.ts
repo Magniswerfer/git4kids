@@ -15,6 +15,7 @@ import type { FolderNote } from "./home.ts";
 const SKIP_DIRS = new Set(["node_modules", "__pycache__", "venv", "env", "build", "dist", "target"]);
 const SKIP_FILES = /^(\.|~\$|thumbs\.db$|desktop\.ini$)|\.(pyc|tmp|part|crdownload|swp|bak)$|~$/i;
 const MARK = ".g4k-";
+const MOST_BASES = 400;
 const MOST_FILES = 3000, BIGGEST = 200_000_000;
 
 interface Found { size: number; mtime: number }
@@ -127,7 +128,7 @@ export class Folder {
     const bases = this.note.bases.length ? this.note.bases : undefined;
     // A file that has never been put in this folder cannot have been removed from it.
     for (const [name, b] of this.project.filesAt(this.lane, bases?.at(-1))) if (!files.has(name) && !known[safeName(name)]) files.set(name, b);
-    const r = this.project.save(this.lane, files, { who, base: bases, whole: true });
+    const r = this.project.save(this.lane, files, { who, base: bases, whole: true, fresh: changed.filter((n) => known[n]?.hash !== next[n].hash) });
     this.missingSince = 0;
     this.note.files = next;
     // Whoever saved this had exactly this in front of them.
@@ -155,14 +156,17 @@ export class Folder {
     }
     for (const name of Object.keys(this.note.files)) if (!used.has(name) && !this.swapOut(name)) all = false;
     if (all) this.note.at = want;
-    if (all || wrote.length) this.remember(want);
+    if (all || wrote.length) { this.remember(want); this.project.willAsk(this.lane); }
     return wrote;
   }
 
   private remember(m: Seen): void {
-    if (this.note.bases.some((b) => sameSeen(b, m))) return;
-    // The first one is the last thing a program really had open; never drop that.
-    this.note.bases = [...this.note.bases.slice(0, 1), ...this.note.bases.slice(1).slice(-6), m];
+    const all = this.note.bases;
+    if (all.some((b) => sameSeen(b, m))) return;
+    all.push(m);
+    // A program may have opened the file at any of these. When there are very many, every other of the oldest
+    // will do. The first one is the last thing a program is known to have had open; never drop that.
+    if (all.length > MOST_BASES) this.note.bases = all.filter((_, i) => i === 0 || i > MOST_BASES / 2 || i % 2 === 0);
   }
 
   private aside(at: string): string {

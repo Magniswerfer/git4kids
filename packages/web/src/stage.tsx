@@ -1,7 +1,7 @@
 // The left page: the project itself. Scratch is played here, blocks and code are made here.
 import { Suspense, lazy, useEffect, useState } from "react";
 import type { FileInfo, Overview } from "@git4kids/desk/types";
-import { act, call, changed, download, fileAt, seenArg, useData, usePress } from "./api.ts";
+import { act, call, changed, download, fileAt, get, seenArg, useData, usePress } from "./api.ts";
 import { openFolder } from "./book.tsx";
 import { useHello } from "./hello.ts";
 import type { Keeping } from "./keeping.ts";
@@ -69,12 +69,25 @@ function CodeStage({ overview: o, file: f, readOnly, onState }: { overview: Over
   const { press, busy, error } = usePress(), start = /\.html?$/i.test(f.name) ? f.name : firstPage(o.files);
   const [due, setDue] = useState<string | null>(null);
   // Pressing Run right after typing means: run what I just typed.
-  useEffect(() => { if (due && state !== "saving") { setDue(null); press(async () => setPage(await webPage(id, lane, due))); } }, [due, state]);
+  useEffect(() => {
+    if (!due || state === "saving") return;
+    setDue(null);
+    press(async () => { const now = await get<Overview>(`p/${id}?lane=${lane}`); setPage(await webPage(id, lane, due)); setRan(seenArg(now.moment)); });
+  }, [due, state]);
+  // What is on show does not change by itself, so say when it is not what the project looks like now.
+  const [ran, setRan] = useState(""), [old, setOld] = useState(false), moment = seenArg(o.moment);
+  useEffect(() => {
+    setOld(false);
+    if (page === null || moment === ran) return;
+    const x = setTimeout(() => setOld(true), 900);
+    return () => clearTimeout(x);
+  }, [page === null, moment, ran]);
   return (
     <>
       <div className="code-bar">
         {start && <Button look="main" disabled={busy} onClick={() => setDue(start)}>{t("run")}</Button>}
         {page !== null && <Button onClick={() => setPage(null)}>{t("stopGame")}</Button>}
+        {old && <span className="stale" role="status">{t("runAgain")}</span>}
         <span className="space" />
         <Button look="quiet" aria-pressed={who} onClick={() => setWho(!who)}>{t("whoWrote")}</Button>
         {!readOnly && <Button look="quiet" className="slim" icon="draw" aria-label={t("rename")} onClick={() => setName(f.name)}>{t("rename")}</Button>}
@@ -94,10 +107,11 @@ function CodeStage({ overview: o, file: f, readOnly, onState }: { overview: Over
 
 function BlocksStage({ overview: o, file: f, readOnly, onState }: { overview: Overview; file: FileInfo; readOnly: boolean; onState: (s: Keeping) => void }) {
   const { t, lang } = useT(), [text, setText] = useState(""), [page, setPage] = useState<string | null>(null), { press, error } = usePress();
-  const run = () => press(async () => { const m = await import("./blocks.tsx"); setPage(null); await new Promise((r) => setTimeout(r)); setPage(m.blocksPage(text, lang)); });
+  const [ran, setRan] = useState("");
+  const run = () => press(async () => { const m = await import("./blocks.tsx"); setPage(null); setRan(text); await new Promise((r) => setTimeout(r)); setPage(m.blocksPage(text, lang)); });
   return (
     <>
-      <div className="code-bar"><Button look="main" disabled={!text} onClick={run}>{t("run")}</Button>{page !== null && <Button onClick={() => setPage(null)}>{t("stopGame")}</Button>}</div>
+      <div className="code-bar"><Button look="main" disabled={!text} onClick={run}>{t("run")}</Button>{page !== null && <Button onClick={() => setPage(null)}>{t("stopGame")}</Button>}{page !== null && ran !== text && <span className="stale" role="status">{t("runAgain")}</span>}</div>
       <Trouble error={error} />
       <div className={`split ${page !== null ? "two" : ""}`}>
         <Suspense fallback={null}><BlocksEditor project={o.info.id} lane={o.lane.id} name={f.name} readOnly={readOnly} onState={onState} onText={setText} /></Suspense>

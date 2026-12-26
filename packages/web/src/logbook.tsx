@@ -61,7 +61,7 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
           {list.map((e) => {
             const d = sayDay(lang, e.when), head = d !== day ? <li key={`d${e.when}`} className="day">{upper(d)}</li> : null;
             day = d;
-            return [head, e.t === "step" ? <StepLine key={e.step.id} step={e.step} project={id} lane={lane} readOnly={readOnly} onOpen={() => setStep(e.step)} />
+            return [head, e.t === "step" ? <StepLine key={e.step.id} step={e.step} steps={steps} project={id} lane={lane} readOnly={readOnly} onOpen={() => setStep(e.step)} />
               : e.t === "star" ? <StarLine key={e.star.id} star={e.star} project={id} readOnly={readOnly} />
               : <PageLine key={e.page.id} page={e.page} project={id} readOnly={readOnly} />];
           })}
@@ -73,9 +73,9 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
         {silent >= 6 && <p className="nudge">{t("nudge")}</p>}
         <Composer project={id} lane={lane} chapter={chapter} hand={hand} taken={taken} />
       </>}
-      {now && <StepView overview={o} step={now} readOnly={readOnly} onClose={() => setStep(null)} onLane={onLane} />}
+      {now && <StepView overview={o} step={now} steps={steps} readOnly={readOnly} onClose={() => setStep(null)} onLane={onLane} />}
       {open === "star" && <StarDialog project={id} lane={lane} onClose={() => setOpen(null)} />}
-      {open === "find" && <Find project={id} lane={lane} onClose={() => setOpen(null)} onStep={(s) => { const f = steps.find((x) => x.id === s); if (f) { setOpen(null); setStep(f); } }} />}
+      {open === "find" && <Find project={id} lane={lane} readOnly={readOnly} steps={steps} onClose={() => setOpen(null)} onStep={(s) => { setOpen(null); setStep(s); }} />}
       {open === "hunt" && <Hunt overview={o} steps={steps} onClose={() => setOpen(null)} onStep={(s) => { setOpen(null); setStep(s); }} />}
       {open === "chapters" && <Chapters project={id} chapters={o.info.chapters} onClose={() => setOpen(null)} />}
     </section>
@@ -85,16 +85,29 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
 /** Who switched it off is only worth a word when it was somebody else. */
 export const offWord = (s: Step, t: ReturnType<typeof useT>["t"]): string => (s.off === "some" ? t("partlyOff") : s.offBy && s.offBy !== s.who ? t("offByWho", { who: s.offBy }) : t("switchedOff"));
 
+/** What goes out of sight together with a step, because it was built on it. */
+export const goesWith = (s: Step, steps: Step[]): Step[] => (s.holds ?? []).flatMap((id) => steps.find((x) => x.id === id && x.off !== "all") ?? []);
+
+/** Turns the switch of a step, and says so if more than the step itself went out of sight. */
+export function useFlip(project: string, lane: string, s: Step, steps: Step[]): () => Promise<void> {
+  const { t } = useT(), turn = (to: "on" | "off") => act(project, { do: to, lane, changes: s.changes });
+  return async () => {
+    const off = s.off !== "all", more = goesWith(s, steps).length;
+    await turn(off ? "off" : "on");
+    if (off && more) tell(more === 1 ? t("alsoHid1") : t("alsoHidN", { n: more }), { label: t("undo"), go: () => void turn("on") });
+  };
+}
+
 const clock = (lang: string, ms: number) => new Date(ms).toLocaleTimeString(lang === "da" ? "da-DK" : "en-GB", { hour: "2-digit", minute: "2-digit" });
 
-function StepLine({ step: s, project, lane, readOnly, onOpen }: { step: Step; project: string; lane: string; readOnly?: boolean; onOpen: () => void }) {
+function StepLine({ step: s, steps, project, lane, readOnly, onOpen }: { step: Step; steps: Step[]; project: string; lane: string; readOnly?: boolean; onOpen: () => void }) {
   const { t, lang } = useT(), { press, busy, error } = usePress();
-  const flip = () => press(() => act(project, { do: s.off === "all" ? "on" : "off", lane, changes: s.changes }));
+  const flip = useFlip(project, lane, s, steps), over = s.under && !s.off ? steps.find((x) => x.id === s.under) : undefined;
   return (
-    <li className={`step ${s.off === "all" ? "off" : ""}`}>
-      <Switch on={s.off !== "all"} half={s.off === "some"} disabled={busy || readOnly} label={s.off === "all" ? t("turnOn") : t("turnOff")} onChange={flip} />
+    <li className={`step ${s.off === "all" ? "off" : over ? "under" : ""}`}>
+      <Switch on={s.off !== "all"} half={s.off === "some"} disabled={busy || readOnly} label={s.off === "all" ? t("turnOn") : t("turnOff")} onChange={() => press(flip)} />
       <button type="button" className="line" onClick={onOpen}>
-        <span><b>{s.who}</b> {sayFacts(s.facts, lang)}{s.off && <em> ({offWord(s, t)})</em>}</span>
+        <span><b>{s.who}</b> {sayFacts(s.facts, lang)}{s.off && <em> ({offWord(s, t)})</em>}{over && <em> ({t("hidUnder", { step: sayFacts(over.facts, lang, 1) })})</em>}</span>
         <time>{clock(lang, s.end)}</time>
       </button>
       <Trouble error={error} />
@@ -141,15 +154,24 @@ function StarDialog({ project, lane, onClose }: { project: string; lane: string;
   );
 }
 
-function Find({ project, lane, onClose, onStep }: { project: string; lane: string; onClose: () => void; onStep: (id: string) => void }) {
+function Find({ project, lane, steps, readOnly, onClose, onStep }: { project: string; lane: string; steps: Step[]; readOnly?: boolean; onClose: () => void; onStep: (s: Step) => void }) {
   const { t, lang } = useT(), [q, setQ] = useState(""), [slow, setSlow] = useState("");
   useEffect(() => { const x = setTimeout(() => setSlow(q.trim()), 250); return () => clearTimeout(x); }, [q]);
+  const { press, busy, error: bad } = usePress();
+  const back = (h: Hit) => press(async () => {
+    await act(project, h.page ? { do: "page-back", page: h.page, at: h.at! } : { do: "again", lane, change: h.change!, thing: h.thing! });
+    tell(t("gotBack"), { label: t("undo"), go: () => void act(project, { do: "undo", lane }) });
+  });
   const { data, error } = useData<Hit[]>(slow ? `p/${project}/find?lane=${lane}&q=${encodeURIComponent(slow)}` : null);
   return (
     <Dialog title={t("find")} onClose={onClose}>
       <Field label={t("findHint")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
-      <Trouble error={error} />
-      {slow && data && (data.length ? <ul className="hits">{data.slice(0, 80).map((h, i) => <li key={i}><button type="button" onClick={() => onStep(h.step)}><b>{h.text}</b><span>{h.who}, {sayDay(lang, h.when)}{h.in ? `, ${h.in}` : ""}{h.still ? "" : ` (${t("gone")})`}</span></button></li>)}</ul> : <p className="quiet">{t("findNone")}</p>)}
+      <Trouble error={error ?? bad} />
+      {slow && data && (data.length ? <ul className="hits">{data.slice(0, 80).map((h, i) => {
+        const s = steps.find((x) => x.id === h.step), can = !readOnly && !h.still && (h.page ? h.at !== undefined : !!h.change && !!h.thing);
+        const say = <><b>{h.text}</b><span>{h.who}, {sayDay(lang, h.when)}{h.in ? `, ${h.in}` : ""}{h.still ? "" : ` (${t("gone")})`}</span></>;
+        return <li key={i}>{s ? <button type="button" className="hit" onClick={() => onStep(s)}>{say}</button> : <div className="hit">{say}</div>}{can && <Button icon="undo" disabled={busy} onClick={() => back(h)}>{t("getBack")}</Button>}</li>;
+      })}</ul> : <p className="quiet">{t("findNone")}</p>)}
     </Dialog>
   );
 }

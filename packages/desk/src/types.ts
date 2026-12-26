@@ -112,6 +112,9 @@ export interface Card {
   shown?: boolean;
 }
 
+/** A Scratch file in Downloads that looks like one of the projects here, but could just as well be a friend's. */
+export interface Found { id: string; file: string; project: string; name: string }
+
 /** Around a project on a hub: who is in on it, and what the person looking may do. */
 export interface Club {
   shown: boolean;

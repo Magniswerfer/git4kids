@@ -7,7 +7,13 @@
       addEventListener("message", function (e) {
         if (e.source !== parent || !e.data || typeof e.data.page !== "string") return;
         var tell = function (say) { parent.postMessage({ is: "say", say: say }, "*"); };
-        window.addEventListener("error", function (x) { tell({ k: "error", t: x.message, line: x.lineno }); });
+        var plain = function (m) { return String(m).replace(/^Uncaught (\w*Error: )?/, ""); };
+        window.addEventListener("error", function (x) {
+          if (!x.message) return;
+          var file = /^[^:]+$/.test(x.filename || "") ? decodeURI(x.filename) : undefined;
+          tell({ k: "error", t: plain(x.message), line: x.lineno, file: file });
+        });
+        window.addEventListener("unhandledrejection", function (x) { tell({ k: "error", t: plain((x.reason && x.reason.message) || x.reason) }); });
         ["log", "warn", "error"].forEach(function (k) {
           var was = console[k];
           console[k] = function () { was.apply(console, arguments); tell({ k: k, t: Array.prototype.map.call(arguments, function (a) { try { return typeof a === "string" ? a : JSON.stringify(a); } catch (x) { return String(a); } }).join(" ") }); };

@@ -1,4 +1,5 @@
 // Writing code. What you type is kept by itself; what a friend types at the same time shows up while you write.
+import { autocompletion } from "@codemirror/autocomplete";
 import { html } from "@codemirror/lang-html";
 import { css } from "@codemirror/lang-css";
 import { javascript } from "@codemirror/lang-javascript";
@@ -19,8 +20,11 @@ import { useT } from "./words.ts";
 
 const langOf = (name: string) => {
   const e = /\.([^.]+)$/.exec(name)?.[1].toLowerCase();
-  return e === "py" ? python() : e === "html" || e === "htm" ? html() : e === "css" ? css() : ["js", "mjs", "ts", "json", "jsx", "tsx"].includes(e ?? "") ? javascript({ typescript: e === "ts", jsx: e === "jsx" || e === "tsx" }) : [];
+  return e === "py" ? python() : e === "html" || e === "htm" ? html({ autoCloseTags: false }) : e === "css" ? css() : ["js", "mjs", "ts", "json", "jsx", "tsx"].includes(e ?? "") ? javascript({ typescript: e === "ts", jsx: e === "jsx" || e === "tsx" }) : [];
 };
+
+// Two kinds of help that get in the way of somebody who types slowly and presses Enter at the end of a line:
+// a suggestion that is taken without being picked, and an end tag that is there already when they write it.
 
 /** Goes in as far as the file already does. Python that is new gets the four spaces that Thonny and the teacher use. */
 const stepIn = (name: string, text: string): string => {
@@ -102,7 +106,7 @@ export function CodeEditor({ project, lane, name, readOnly, showWho, onState, on
       parent: box.current!,
       state: EditorState.create({
         doc: ready,
-        extensions: [basicSetup, keymap.of([indentWithTab]), indentUnit.of(stepIn(name, ready)), langOf(name), look, inks, EditorView.lineWrapping, who.of([]), EditorState.readOnly.of(!!readOnly), EditorView.contentAttributes.of({ "aria-label": name, spellcheck: "false" }),
+        extensions: [basicSetup, autocompletion({ selectOnOpen: false }), keymap.of([indentWithTab]), indentUnit.of(stepIn(name, ready)), langOf(name), look, inks, EditorView.lineWrapping, who.of([]), EditorState.readOnly.of(!!readOnly), EditorView.contentAttributes.of({ "aria-label": name, spellcheck: "false" }),
           EditorView.updateListener.of((u) => { if (u.docChanged && !quiet) touch.current(); })],
       }),
     });

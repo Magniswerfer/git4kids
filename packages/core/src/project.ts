@@ -113,8 +113,6 @@ export interface SaveOptions {
   base?: Seen | Seen[];
   /** True when `files` is the whole project, so files that are missing were deleted. */
   whole?: boolean;
-  /** With several bases: any moment since the first of them may be the one, too. */
-  since?: boolean;
   /** The files that were really written just now, when `files` has more than those. */
   fresh?: string[];
   when?: number;
@@ -545,7 +543,7 @@ export class Project {
     let base: Seen;
     if (wanted?.length === 1) base = wanted[0];
     else {
-      const found = this.grewFrom(laneId, files, wanted ?? undefined, opts.since);
+      const found = this.grewFrom(laneId, files, wanted ?? undefined);
       if (found.exact && !wanted && !sameSeen(found.moment, now)) return { is: "old", moment: found.moment };
       base = found.moment;
     }
@@ -709,7 +707,7 @@ export class Project {
    * Someone hands us a file. From a USB stick, an email, a downloads folder full of
    * "Game (3) FINAL.sb3". Which moment did it grow out of? The one it differs from least.
    */
-  grewFrom(laneId: string, files: Files, among?: Seen[], since = false): { moment: Seen; exact: boolean } {
+  grewFrom(laneId: string, files: Files, among?: Seen[]): { moment: Seen; exact: boolean } {
     const marks = new Map([...files].map(([n, b]) => [n, formatsFor(n).map((f) => f.marks(b))[0]]));
     const distance = (seen: Seen): number => {
       let d = 0;
@@ -720,13 +718,7 @@ export class Project {
       }
       return d;
     };
-    let given = { moment: among?.[0] ?? {}, d: Infinity };
-    for (const m of among ?? []) {
-      const d = distance(m);
-      if (d < given.d) given = { moment: m, d };
-    }
-    if (among?.length && (!since || given.d === 0)) return { moment: given.moment, exact: given.d === 0 };
-    const moments = this.moments(laneId).filter((m) => !among?.length || within(among[0], m.seen));
+    const moments = among?.length ? among.map((seen) => ({ seen })) : this.moments(laneId);
     const picks: number[] = [];
     // All of the newest, then fewer and fewer. Always the same old ones, so their marks are known already.
     for (let i = moments.length - 1, step = 1; i >= 0; i = Math.floor((i - 1) / step) * step) { picks.push(i); if (picks.length > 40 && picks.length % 4 === 0) step *= 2; }
@@ -742,8 +734,27 @@ export class Project {
     for (const i of picks) { look(i); if (best.d === 0) break; }
     // The skipped ones around the best guess might be better still.
     if (best.d > 0) for (let i = best.i - 25; i <= best.i + 25; i++) look(i);
-    if (among?.length && given.d <= best.d) return { moment: given.moment, exact: false };
     return moments.length ? { moment: moments[best.i].seen, exact: best.d === 0 } : { moment: {}, exact: false };
+  }
+
+  /** The project is being put in a folder just now: note what the files are made of while that is easy to see. */
+  willAsk(laneId: string): void {
+    const { view, shown } = this.current(laneId);
+    for (const id of shown.things.get(ROOT)!.kids.files ?? []) this.marksAt(laneId, view.seen, String(shown.things.get(id)!.props.name));
+  }
+
+  /** The ids and pictures that were made here, after the project began. Nobody else's file has those by chance. */
+  ownMarks(): Set<string> {
+    const first = this.view(MAIN).changes[0]?.id, out = new Set<string>();
+    for (const all of this.streams.values()) for (const c of all) {
+      if (!c || c.id === first) continue;
+      for (const op of c.ops) {
+        if (op.o === "add" && op.kind === "block") out.add(op.id.slice(op.id.indexOf("/") + 1));
+        const pic = op.o === "add" ? op.props.pic : op.o === "set" && op.key === "pic" ? op.to : undefined;
+        if (pic && typeof pic === "object" && !Array.isArray(pic) && typeof pic.assetId === "string") out.add(pic.assetId);
+      }
+    }
+    return out;
   }
 
   /** What a file was made of at some moment. The past does not change, so it is worked out once. */

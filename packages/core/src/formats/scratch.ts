@@ -38,6 +38,16 @@ export const isHat = (t: Thing): boolean => HATS.test(String(t.props.op));
 const isCap = (t: Thing): boolean => CAPS.has(String(t.props.op)) || (t.props.op === "control_stop" && t.props["f:STOP_OPTION"] !== "other scripts in sprite" && t.props["f:STOP_OPTION"] !== "other scripts in stage");
 const tail = (id: string): string => id.slice(id.indexOf("/") + 1);
 
+/** The ids of the blocks and the pictures in a Scratch file. */
+export function marksOfSb3(bytes: Uint8Array): Set<string> {
+  const out = new Set<string>();
+  for (const t of openSb3(bytes)?.json.targets ?? []) {
+    for (const b of Object.keys(t.blocks ?? {})) out.add(b);
+    for (const m of [...(t.costumes ?? []), ...(t.sounds ?? [])]) if (m.assetId) out.add(String(m.assetId));
+  }
+  return out;
+}
+
 export function openSb3(bytes: Uint8Array): { json: J; files: Record<string, Uint8Array> } | null {
   try {
     let total = 0;

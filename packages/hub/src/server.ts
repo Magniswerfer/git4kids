@@ -207,7 +207,10 @@ export async function serveHub(o: HubOptions): Promise<HubRunning> {
         if (o.invite && a.invite?.trim() !== o.invite) throw new Oops("That invitation is not known here", 403);
         return enter(people.newTeacher({ ...a, mail: a.mail }));
       }
-      case "POST key": { const who = people.signIn(await small(), ip); return json({ key: people.newKey(who.id), name: who.name }); }
+      case "POST key": {
+        const a = await small<{ code: string; name: string; word: string; fresh?: boolean; lang?: string }>(), who = a.fresh ? people.newPupil(a, ip) : people.signIn(a, ip);
+        return json({ key: people.newKey(who.id), name: who.name });
+      }
       case "POST out": if (key) people.dropKey(key); headers["set-cookie"] = `g4k=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`; return json({ ok: true });
     }
     if (!p) throw new Oops("You have to come in first", 401);

@@ -14,7 +14,7 @@ import { Book } from "./book.tsx";
 import { HelloContext } from "./hello.ts";
 import { ClassPage, HubDoor } from "./hub.tsx";
 import { Present, PrintLog } from "./present.tsx";
-import { FirstTime, Shelf } from "./shelf.tsx";
+import { FirstTime, Heard, Shelf } from "./shelf.tsx";
 import { Toasts, Trouble } from "./ui.tsx";
 import { LangContext, W } from "./words.ts";
 
@@ -34,6 +34,7 @@ function App() {
       {hello && !hello.who && (hello.place === "hub" ? <HubDoor hello={hello} /> : <FirstTime hello={hello} />)}
       {hello?.who && (
         <HelloContext value={hello}>
+          <Heard />
           <Switch>
             <Route path="/p/:id/show">{(r) => <Present id={r.id} />}</Route>
             <Route path="/p/:id/print">{(r) => <PrintLog id={r.id} />}</Route>

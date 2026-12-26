@@ -34,14 +34,14 @@ async function ask<T>(hub: NonNullable<Settings["hub"]>, method: string, at: str
   return (res.headers.get("content-type")?.startsWith("application/json") ? await res.json() : new Uint8Array(await res.arrayBuffer())) as T;
 }
 
-export async function joinHub(home: Home, url: string, code: string, name: string, word: string): Promise<void> {
+export async function joinHub(home: Home, url: string, code: string, name: string, word: string, fresh = false, lang?: string): Promise<void> {
   let at: URL;
   try { at = new URL(/^https?:/.test(url) ? url : `https://${url}`); } catch { throw new Oops("That does not look like the address of a hub"); }
   // A secret word must not travel in the open, except to this very computer.
   if (at.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(at.hostname)) throw new Oops("A hub has to have an address that begins with https");
   let got: { key: string; name: string };
   try {
-    got = await ask({ url: at.origin, name, key: "" }, "POST", "key", { code, name, word });
+    got = await ask({ url: at.origin, name, key: "" }, "POST", "key", { code, name, word, ...(fresh ? { fresh, lang } : {}) });
   } catch (e) {
     if (e instanceof Oops) throw e;
     throw new Oops("There was no answer from that hub");
