@@ -16,13 +16,14 @@ export interface Raw {
   choices: OpenChoice[];
   notes: Note[];
   state: State;
+  renames: Rename[];
 }
 
 export const same = (a: Json | undefined, b: Json | undefined): boolean =>
   a === b || (typeof a === "object" && typeof b === "object" && a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b));
 
 export function lookRaw(state: State): Raw {
-  const raw: Raw = { things: new Map(), choices: [], notes: [], state };
+  const raw: Raw = { things: new Map(), choices: [], notes: [], state, renames: renamesOf(state) };
   const gone = decideGone(state, raw);
   const walk = (id: string): Thing => {
     const node = state.nodes.get(id)!;
@@ -38,7 +39,6 @@ export function lookRaw(state: State): Raw {
   };
   walk(ROOT);
   shiftIndents(state, raw);
-  applyRenames(state, raw);
   // A choice about something that is no longer in the project is not worth asking.
   raw.choices = raw.choices.filter((c) => raw.things.has(c.thing) || c.kind === "keep");
   return raw;
@@ -47,7 +47,41 @@ export function lookRaw(state: State): Raw {
 const choiceId = (thing: string, key: string, by: Change[]): string =>
   hashOf(`${thing}|${key}|${by.map((c) => c.id).sort().join()}`).slice(0, 12);
 
+/**
+ * Ada renames `score` to `points` everywhere. Bo adds a line using `score` meanwhile: it should
+ * say `points` too. And if Bo renamed it to `total` instead, the later name wins, everywhere at once.
+ */
+function renamesOf(state: State): Rename[] {
+  const out: Rename[] = [];
+  for (const r of state.renames) {
+    for (const old of state.renames) {
+      if (old === r) break;
+      if (old.file === r.file && old.from === r.from && old.to !== r.to && apart(old.by, r.by)) out.push({ by: r.by, file: r.file, from: old.to, to: r.to });
+    }
+    out.push(r);
+  }
+  return out;
+}
+type Rename = State["renames"][number];
+
+function withRenames(node: Node, entries: Entry[], raw: Raw): Entry[] {
+  const mine = raw.renames.filter((r) => r.file === node.parent);
+  if (!mine.length) return entries;
+  return entries.map((e) => {
+    let val = String(e.val);
+    for (const r of mine) {
+      if (!val.includes(r.from) || !apart(e.by, r.by)) continue;
+      const next = swapName(val, r.from, r.to);
+      if (next === val) continue;
+      val = next;
+      raw.notes.push({ k: "renamed", thing: node.id, with: { from: r.from, to: r.to, by: r.by.id } });
+    }
+    return val === e.val ? e : { val, by: e.by };
+  });
+}
+
 function decide(node: Node, key: string, entries: Entry[], raw: Raw): Json {
+  if (key === "t" && node.kind === "line") entries = withRenames(node, entries, raw);
   const last = entries[entries.length - 1];
   if (entries.length === 1 || isLoose(key)) return last.val;
   const different: Entry[] = [];
@@ -68,6 +102,8 @@ function decide(node: Node, key: string, entries: Entry[], raw: Raw): Json {
 
   const real = different.filter((e) => !same(e.val, before));
   if (real.length === 1) return real[0].val;
+  // The same person on two computers: what they did last is what they want.
+  if (new Set(real.map((e) => e.by.who)).size === 1) return real[real.length - 1].val;
   raw.choices.push({
     id: choiceId(node.id, key, real.map((e) => e.by)),
     kind: key === "pic" || key === "blob" ? "picture" : "value",
@@ -133,26 +169,28 @@ function decideGone(state: State, raw: Raw): Set<string> {
       let kept = verdict.get(del.ids);
       if (kept === undefined) verdict.set(del.ids, (kept = state.saved(del)));
       if (!kept) { dead = true; continue; }
-      if (node.kind !== "line") {
+      if (node.kind !== "line" || !droppedByDefault(state, del)) {
         if (!asked.has(del.ids)) raw.notes.push({ k: "kept", thing: node.id, with: { by: del.by.id } });
         asked.add(del.ids);
         continue;
       }
-      if (asked.has(del.ids)) { dead ||= droppedByDefault(state, del); continue; }
+      // They wrote something new in its place, so both versions at once would make no sense.
+      dead = true;
+      if (asked.has(del.ids)) continue;
       asked.add(del.ids);
-      dead ||= droppedByDefault(state, del);
       const worker = del.ids.map((id) => state.nodes.get(id)).find((n) => n?.toucher && !saw(del.by, n.toucher) && n.toucher.id !== del.by.id)?.toucher;
+      if (!worker || worker.who === del.by.who) continue;
       raw.choices.push({
-        id: choiceId(del.ids[0], "keep", [del.by, ...(worker ? [worker] : [])]),
+        id: choiceId(del.ids[0], "keep", [del.by, worker]),
         kind: "keep",
         thing: del.ids[0],
         key: "keep",
         before: null,
         options: [
-          { value: "keep", who: worker?.who ?? "", change: worker?.id ?? "", when: worker?.when ?? 0 },
+          { value: "keep", who: worker.who, change: worker.id, when: worker.when },
           { value: "drop", who: del.by.who, change: del.by.id, when: del.by.when },
         ],
-        now: dead ? 1 : 0,
+        now: 1,
         picks: [[{ o: "back", ids: del.ids }], [{ o: "del", ids: del.ids }]],
       });
     }
@@ -192,27 +230,6 @@ function shiftIndents(state: State, raw: Raw): void {
     const mine = String(thing.props.i ?? "");
     if (now.startsWith(then)) thing.props.i = now.slice(then.length) + mine;
     else if (then.startsWith(now) && mine.startsWith(then.slice(now.length))) thing.props.i = mine.slice(then.length - now.length);
-  }
-}
-
-/** Ada renames `score` to `points` everywhere. Bo adds a line using `score` meanwhile. */
-function applyRenames(state: State, raw: Raw): void {
-  if (!state.renames.length) return;
-  for (const thing of raw.things.values()) {
-    if (thing.kind !== "line") continue;
-    const node = state.nodes.get(thing.id)!;
-    const entries = node.now.get("t");
-    if (!entries) continue;
-    for (const r of state.renames) {
-      if (!entries.some((e) => apart(e.by, r.by))) continue;
-      const t = String(thing.props.t);
-      if (!t.includes(r.from)) continue;
-      const next = swapName(t, r.from, r.to);
-      if (next !== t) {
-        thing.props.t = next;
-        raw.notes.push({ k: "renamed", thing: thing.id, with: { from: r.from, to: r.to, by: r.by.id } });
-      }
-    }
   }
 }
 

@@ -56,6 +56,8 @@ export interface Change {
   who: string;
   seen: Seen;
   ops: Op[];
+  /** Made by saving files, so whoever made it had everything on show in front of them. */
+  file?: true;
 }
 
 export interface Lane {

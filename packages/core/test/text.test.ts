@@ -195,3 +195,19 @@ test("renaming and removing files", () => {
   assert.deepEqual([...p.filesAt(MAIN).keys()].sort(), ["b.py", "game.py"]);
   assert.match(read(p, "game.py"), /speed = 8/, "the edit followed the file to its new name");
 });
+
+test("two equal lines that somebody has seen and kept are never tidied away later", () => {
+  const p = start({ "a.py": "score = 0\nprint(score)\n" });
+  const c = copyTo(p, "dev2");
+  p.save(MAIN, files({ "a.py": "score = 0\nscore = score + 1\nprint(score)\n" }), { who: "Ada", when: tick() });
+  c.save(MAIN, files({ "a.py": "score = 0\nscore = score + 1\nlives = 3\nprint(score)\n" }), { who: "Bo", when: tick() });
+  together(p, c);
+  const now = read(p, "a.py");
+  // Whoever saves next writes the line twice on purpose, and something in between.
+  const twice = now.replace("lives = 3\n", "lives = 3\nscore = score + 1\nspeed = 2\n");
+  p.save(MAIN, files({ "a.py": twice }), { who: "Ada", when: tick() });
+  assert.equal(read(p, "a.py"), twice);
+  p.save(MAIN, files({ "a.py": twice.replace("speed = 2\n", "") }), { who: "Ada", when: tick() });
+  assert.equal(read(p, "a.py"), twice.replace("speed = 2\n", ""));
+  assert.deepEqual(p.problems, []);
+});

@@ -5,8 +5,10 @@ export type Things = Map<string, Thing>;
 
 /** The project as shown to people: the raw look, tidied so that it always runs. */
 export interface Shown extends Raw {
-  /** Things the tidying made up (say, a second green flag). They are not in the pile. */
-  made: Set<string>;
+  /** Things kept out of sight while a choice about them is open. */
+  waiting: Set<string>;
+  /** The same, for single settings of a thing. */
+  waitingKeys: [string, string][];
 }
 
 export interface ReadTo {

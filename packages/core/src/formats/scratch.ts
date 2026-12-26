@@ -551,8 +551,6 @@ function legalStack(shown: Shown, target: Thing, list: string[], script: Thing |
     const copies = copyFrom.map((b) => copyBlock(shown, b, tail(first[0])));
     const x = Number(script?.props["~x"] ?? 40), y = Number(script?.props["~y"] ?? 40);
     things.set(id, { id, kind: "script", props: { "~x": x + 420, "~y": y }, kids: { do: [...first, ...copies] } });
-    shown.made.add(id);
-    copies.forEach((c) => everyId(things, c).forEach((k) => shown.made.add(k)));
     target.kids.scripts.push(id);
     shown.notes.push({ k: why, thing: first[0] });
   };
@@ -574,8 +572,6 @@ function legalStack(shown: Shown, target: Thing, list: string[], script: Thing |
     const id = `${target.id}/s:+${tail(c)}`;
     const copies = start.map((b) => copyBlock(shown, b, tail(c)));
     things.set(id, { id, kind: "script", props: { "~x": Number(script?.props["~x"] ?? 40) + 420, "~y": Number(script?.props["~y"] ?? 40) }, kids: { do: [...copies, c] } });
-    shown.made.add(id);
-    copies.forEach((k) => everyId(things, k).forEach((z) => shown.made.add(z)));
     target.kids.scripts.push(id);
     shown.notes.push({ k: "two-forevers", thing: c });
   }

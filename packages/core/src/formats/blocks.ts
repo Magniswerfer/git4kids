@@ -29,6 +29,12 @@ export const madeApart = (shown: Shown, a: string, b: string): boolean => {
   return !!x && !!y && apart(x, y);
 };
 
+/** As above, and nobody has saved with both of them on the screen since. */
+export const unmet = (shown: Shown, a: string, b: string): boolean => {
+  const x = madeBy(shown, a), y = madeBy(shown, b);
+  return !!x && !!y && shown.state.unmet(x, y);
+};
+
 /** Both added the very same blocks in the same place: one lot is enough. */
 export function hideTwinRuns(shown: Shown, list: string[]): string[] {
   const out: string[] = [];
@@ -41,7 +47,7 @@ export function hideTwinRuns(shown: Shown, list: string[]): string[] {
     k = e;
     if (run.length >= next.length) {
       const tail = run.slice(run.length - next.length);
-      if (tail.every((id, i) => madeApart(shown, id, next[i]) && sayBlock(shown.things, id) === sayBlock(shown.things, next[i]))) continue;
+      if (tail.every((id, i) => unmet(shown, id, next[i]) && sayBlock(shown.things, id) === sayBlock(shown.things, next[i]))) continue;
     }
     out.push(...next);
     run = next;
@@ -66,6 +72,8 @@ export function settleSlot(shown: Shown, block: Thing, slot: string, loose?: { k
     if (loose) block.props[loose.key] = null;
   } else delete block.kids[slot];
   if (different.length < 2) return;
+  for (const r of rivals) if (r !== now) { if (r.id) shown.waiting.add(r.id); else shown.waitingKeys.push([block.id, loose!.key]); }
+  if (new Set(different.map((d) => d.by?.who)).size < 2) return;
   const drop = (keep: Rival): Op[] => rivals.filter((r) => r !== keep).map((r): Op => (r.id ? { o: "del", ids: everyId(shown.things, r.id) } : { o: "set", id: block.id, key: loose!.key, to: null }));
   shown.choices.push({
     id: `slot:${block.id}:${slot}:${different.map((d) => d.by?.id).join()}`, kind: "slot", thing: block.id, key: slot, before: null,
@@ -83,7 +91,7 @@ export function spreadOut(shown: Shown, scripts: string[]): void {
   };
   for (let i = 1; i < scripts.length; i++) {
     for (let j = 0, tries = 0; j < i && tries < 50; j++) {
-      if (!madeApart(shown, scripts[i], scripts[j])) continue;
+      if (!unmet(shown, scripts[i], scripts[j])) continue;
       const a = box(scripts[i]), b = box(scripts[j]);
       if (Math.abs(a.x - b.x) < 260 && a.y < b.y + b.h && b.y < a.y + a.h) {
         at(shown.things, scripts[i]).props["~y"] = Math.round(b.y + b.h);
@@ -100,7 +108,7 @@ export function hideTwinScripts(shown: Shown, scripts: string[], slot = "do"): s
   return scripts.filter((id) => {
     const say = kids(shown.things.get(id), slot).map((b) => sayBlock(shown.things, b)).join(";");
     const twin = said.get(say);
-    if (twin && madeApart(shown, twin, id)) return false;
+    if (twin && unmet(shown, twin, id)) return false;
     said.set(say, id);
     return true;
   });

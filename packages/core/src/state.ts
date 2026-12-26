@@ -47,6 +47,8 @@ export class State {
   renames: { by: Change; file: string; from: string; to: string }[] = [];
   off: Set<string>;
   last: Change | null = null;
+  private saves: Change[] = [];
+  private met = new Map<string, boolean>();
 
   constructor(off: Set<string> = new Set()) {
     this.off = off;
@@ -74,7 +76,21 @@ export class State {
       else if (op.o === "back") for (const id of op.ids) this.back(id, c);
       else if (op.o === "rename") this.renames.push({ by: c, file: op.file, from: op.from, to: op.to });
     }
+    if (c.file && !ghost) { this.saves.push(c); this.met.clear(); }
     this.last = c;
+  }
+
+  /**
+   * Two people did these without knowing of each other, and nobody has saved with both in front
+   * of them yet. Only then may the system tidy up by itself: afterwards, what is there is there
+   * because somebody wanted it so.
+   */
+  unmet(a: Change, b: Change): boolean {
+    if (!apart(a, b)) return false;
+    const key = `${a.id}|${b.id}`;
+    let yes = this.met.get(key);
+    if (yes === undefined) this.met.set(key, (yes = this.saves.some((c) => saw(c, a) && saw(c, b))));
+    return !yes;
   }
 
   private add(op: Extract<Op, { o: "add" }>, c: Change, ghost: boolean): void {

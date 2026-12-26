@@ -3,8 +3,8 @@
 import { execFile } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { promisify } from "node:util";
-import { MAIN, MemoryStore, Project, hashOf, text, utf8 } from "../src/index.ts";
-import type { Files, Seen } from "../src/index.ts";
+import { MAIN, ROOT, MemoryStore, Project, hashOf, text, utf8 } from "../src/index.ts";
+import type { Files, Seen, Thing } from "../src/index.ts";
 import { useNodeHash } from "../src/node.ts";
 import { openSb3 } from "../src/formats/scratch.ts";
 import { addCostume, addScript, b, dice, emptyProject, emptyTarget, packSb3, pictureName, svg } from "../src/kit.ts";
@@ -45,7 +45,47 @@ function firstGame(): Files {
   return new Map([["Game.sb3", packSb3(json, assets)]]);
 }
 
-export interface Outcome { choices: number; saves: number; edits: number; kept: number; moments: number }
+export interface Outcome { choices: number; saves: number; edits: number; kept: number; moments: number; what: string[]; trouble: string[] }
+
+/** What a line or block says, without who made it. */
+const says = (things: Map<string, Thing>, id: string): string => {
+  const t = things.get(id)!;
+  if (t.kind === "line") return String(t.props.t).trim();
+  return JSON.stringify(Object.entries(t.props).filter(([k, v]) => k[0] !== "~" && v !== null).sort());
+};
+
+/** What can really be seen, reached from the top. Hidden things stay in the map, so the map alone will not do. */
+function visible(things: Map<string, Thing>): Set<string> {
+  const out = new Set<string>();
+  const walk = (id: string) => { out.add(id); const t = things.get(id)!; for (const s in t.kids) t.kids[s].forEach(walk); };
+  walk(ROOT);
+  return out;
+}
+
+/**
+ * The promise, checked from the outside: everything anyone ever made is still on show, unless
+ * a person took it away. Being tucked away behind an open choice, or being the second of two
+ * identical twins, is fine. Anything else is lost work.
+ */
+function nothingVanished(p: Project, takenAway: Set<string>): void {
+  const shown = p.shown(MAIN);
+  const there = new Set<string>();
+  const onShow = visible(shown.things);
+  for (const id of onShow) there.add(says(shown.things, id));
+  const waiting = new Set<string>();
+  const wait = (id: string) => { const n = shown.state.nodes.get(id); if (!n || waiting.has(id)) return; waiting.add(id); for (const l of n.kids.values()) l.forEach(wait); };
+  shown.waiting.forEach(wait);
+  for (const c of shown.choices) wait(c.thing);
+  for (const n of shown.state.nodes.values()) {
+    if ((n.kind !== "line" && n.kind !== "block") || onShow.has(n.id) || takenAway.has(n.id) || waiting.has(n.id)) continue;
+    let gone = false;
+    for (let at = n.parent; at && !gone; at = shown.state.nodes.get(at)?.parent ?? "") gone = takenAway.has(at) || waiting.has(at);
+    if (gone) continue;
+    const mine: Thing = { id: n.id, kind: n.kind, kids: {}, props: Object.fromEntries([...n.now].map(([k, e]) => [k, e[e.length - 1].val])) };
+    const say = says(new Map([[n.id, mine]]), n.id);
+    if (say && !there.has(say)) throw new Error(`LOST WORK: ${n.kind} ${n.id} by ${n.addedBy.who}: ${say.slice(0, 200)}`);
+  }
+}
 
 /** One team, one month. Throws if anything is ever lost, broken, or different between computers. */
 export function month(s: Setup, seed: number): Outcome {
@@ -56,6 +96,8 @@ export function month(s: Setup, seed: number): Outcome {
   const kids: Project[] = [Project.create(new MemoryStore(), "d0", "kid0", { id: "p", name: "G", kind: s.kind, color: "" }, first, when)];
   for (let i = 1; i < s.kids; i++) kids.push(copyTo(kids[0], `d${i}`));
   const asked = new Set<string>();
+  const what: string[] = [];
+  const takenAway = new Set<string>();
   let saves = 0, edits = 0;
   const syncAll = () => {
     for (let i = 1; i < kids.length; i++) together(kids[0], kids[i]);
@@ -65,7 +107,10 @@ export function month(s: Setup, seed: number): Outcome {
     for (const c of p.choices(MAIN)) {
       if (asked.has(c.id)) continue;
       asked.add(c.id);
-      p.choose(MAIN, who, c.id, d() < 0.5 ? 0 : c.options.length - 1, when);
+      what.push(`${c.kind} ${c.key}: ${JSON.stringify(c.before)} -> ${c.options.map((o) => `${o.who} ${JSON.stringify(o.value)}`).join(" | ")}`.slice(0, 260));
+      const pick = d() < 0.5 ? 0 : c.options.length - 1;
+      for (const op of p.shown(MAIN).choices.find((x) => x.id === c.id)!.picks[pick]) if (op.o === "del") op.ids.forEach((id) => takenAway.add(id));
+      p.choose(MAIN, who, c.id, pick, when);
     }
   };
 
@@ -86,8 +131,13 @@ export function month(s: Setup, seed: number): Outcome {
       } else bytes = utf8(codeEdit(text(o.files.get(file)!), o.d, (line, of) => Math.min(kidsN - 1, Math.floor((line / of) * kidsN)) === i, s.ownCorner));
       edits++;
       const files = new Map([[file, bytes]]);
+      const onScreen = visible(kids[i].shownAt(MAIN, o.seen).things);
       const r = kids[i].save(MAIN, files, { who: `kid${i}`, base: o.seen, when });
-      if (r.is === "saved") saves++;
+      if (r.is === "saved") {
+        saves++;
+        // Only what was really on this kid's screen can have been taken away by this kid.
+        for (const op of r.change.ops) if (op.o === "del") for (const id of op.ids) if (onScreen.has(id)) takenAway.add(id);
+      }
       if (r.is === "old") throw new Error("a known base is never an old copy");
       o.files = files;
       o.seen = r.moment;
@@ -110,10 +160,11 @@ export function month(s: Setup, seed: number): Outcome {
     if (s.sync !== "weekly") syncAll();
   }
   syncAll();
+  nothingVanished(kids[0], takenAway);
   const shapes = kids.map((p) => hashOf(p.filesAt(MAIN).get(file)!));
   if (new Set(shapes).size !== 1) throw new Error("computers disagree");
   const trouble = kids.flatMap((p) => p.problems);
-  return { choices: asked.size, saves, edits, kept: trouble.length, moments: kids[0].view(MAIN).changes.length };
+  return { choices: asked.size, saves, edits, kept: trouble.length, moments: kids[0].view(MAIN).changes.length, what, trouble };
 }
 
 const usual = { sessions: 20, edits: 25, ownCorner: 0.8, sameTime: 0.5 };

@@ -413,18 +413,17 @@ export class Project {
     const from = this.view(laneId, base);
     const atHead = sameSeen(from.seen, now);
     const shown = atHead ? this.current(laneId).shown : this.shownFrom(from);
-    const c = this.draft(laneId, opts.who, [], from.seen, opts.when ?? Date.now());
+    const c: Change = { ...this.draft(laneId, opts.who, [], from.seen, opts.when ?? Date.now()), file: true };
     const blobs: Uint8Array[] = [];
     let k = 0;
     const mint = () => `${c.id}.${k++}`;
     const blobNow = new Map<string, Uint8Array>();
     const next = this.readFiles(shown, files, opts.whole ?? false, mint, (b) => { const h = hashOf(b); if (!blobNow.has(h) && !this.store.hasBlob(h)) { blobNow.set(h, b); blobs.push(b); } return h; });
 
-    let ops = diffThings(shown.things, next);
-    if (!ops.length) return { is: "same", moment: from.seen };
-    if (shown.made.size && touchesMade(ops, shown.made)) {
-      ops = diffThings(lookRaw(State.play(from.changes, from.off)).things, next);
-    }
+    if (!diffThings(shown.things, next).length) return { is: "same", moment: from.seen };
+    // Working on top of a tidied project makes the tidying real. Open choices stay open.
+    const trial = State.play(from.changes, from.off);
+    const ops = diffThings(untidied(trial, shown), next);
     for (const id of next.get(ROOT)!.kids.files ?? []) {
       const f = next.get(id)!, was = shown.things.get(id);
       if (f.kind !== "text" || !was || !isCode(String(f.props.name))) continue;
@@ -434,12 +433,11 @@ export class Project {
     c.ops = ops;
 
     // Prove it before promising it: play it back and check it says exactly what they made.
-    const trial = State.play(from.changes, from.off);
     trial.apply(c);
     let check = tidy(trial);
-    for (let round = 0; round < 3; round++) {
-      const left = diffThings(round < 1 ? check.things : lookRaw(trial).things, next);
-      if (!left.length || (round >= 1 && !diffThings(check.things, next).length)) break;
+    for (let round = 0; round < 4 && diffThings(check.things, next).length; round++) {
+      const left = diffThings(round % 2 ? check.things : untidied(trial, check), next);
+      if (!left.length) continue;
       const more: Change = { ...c, ops: left };
       trial.apply(more);
       c.ops.push(...left);
@@ -449,6 +447,7 @@ export class Project {
     for (const [name, bytes] of files) {
       if (this.saysTheSame(check, name, bytes, blobOf)) continue;
       // Should never happen. If it does, keep the file itself, byte for byte.
+      const why = JSON.stringify(diffThings(check.things, next).slice(0, 3)).slice(0, 600);
       const plain = formatFor("blob").read(name, bytes, { before: new Map(), out: new Map(), mint, keepBlob: (b) => { const h = hashOf(b); blobNow.set(h, b); blobs.push(b); return h; } })!;
       const fix: Op[] = [];
       for (const id of check.things.get(ROOT)!.kids.files ?? []) if (check.things.get(id)!.props.name === name) fix.push({ o: "del", ids: [id] });
@@ -456,7 +455,7 @@ export class Project {
       trial.apply({ ...c, ops: fix });
       c.ops.push(...fix);
       check = tidy(trial);
-      this.problems.push(`${name} was kept whole, because it could not be taken apart safely.`);
+      this.problems.push(`${name} was kept whole, because it could not be taken apart safely. ${why}`);
     }
     this.keep({ t: "change", c }, blobs);
     return { is: "saved", change: c, moment: momentAfter(c), woven: !atHead };
@@ -650,7 +649,7 @@ function switchedOff(changes: Change[]): Set<string> {
 }
 
 function tidy(state: State): Shown {
-  const shown: Shown = { ...lookRaw(state), made: new Set() };
+  const shown: Shown = { ...lookRaw(state), waiting: new Set(), waitingKeys: [] };
   const root = shown.things.get(ROOT)!;
   const names = new Map<string, string>();
   for (const id of root.kids.files ?? []) {
@@ -665,13 +664,18 @@ function tidy(state: State): Shown {
   return shown;
 }
 
-function touchesMade(ops: Op[], made: Set<string>): boolean {
-  return ops.some((op) => {
-    if (op.o === "set") return made.has(op.id);
-    if (op.o === "move" || op.o === "add") return made.has(op.at.in) || op.at.after.some((a) => a !== null && made.has(a)) || (op.o === "move" && made.has(op.id));
-    if (op.o === "del") return op.ids.some((i) => made.has(i));
-    return false;
-  });
+/** The project before tidying, minus whatever is waiting for a choice. */
+function untidied(state: State, shown: Shown): Things {
+  const { things } = lookRaw(state);
+  if (shown.waiting.size) for (const t of things.values()) for (const slot in t.kids) if (t.kids[slot].some((k) => shown.waiting.has(k))) t.kids[slot] = t.kids[slot].filter((k) => !shown.waiting.has(k));
+  if (shown.waiting.size) {
+    const live = new Set<string>();
+    const walk = (id: string) => { live.add(id); const t = things.get(id)!; for (const s in t.kids) t.kids[s].forEach(walk); };
+    walk(ROOT);
+    for (const id of [...things.keys()]) if (!live.has(id)) things.delete(id);
+  }
+  for (const [id, key] of shown.waitingKeys) { const t = things.get(id); if (t) t.props[key] = null; }
+  return things;
 }
 
 function copyThing(id: string, from: Things, to: Things): void {

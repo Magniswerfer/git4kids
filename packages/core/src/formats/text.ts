@@ -119,7 +119,7 @@ function hideTwins(file: Thing, shown: Shown): void {
     const next = ids.slice(k, e);
     if (run.length && next.length <= run.length) {
       const tail = run.slice(run.length - next.length);
-      if (tail.every((id, i) => apart(by(id), by(next[i])) && sayLine(shown.things.get(id)!) === sayLine(shown.things.get(next[i])!)) && next.some((id) => shown.things.get(id)!.props.t)) {
+      if (tail.every((id, i) => shown.state.unmet(by(id), by(next[i])) && sayLine(shown.things.get(id)!) === sayLine(shown.things.get(next[i])!)) && next.some((id) => shown.things.get(id)!.props.t)) {
         k = e;
         continue;
       }
@@ -134,7 +134,7 @@ function hideTwins(file: Thing, shown: Shown): void {
     const l = sayLine(shown.things.get(id)!);
     if (!/^(import|from|#include|using|require)\b/.test(l)) return true;
     const first = seen.get(l);
-    if (first && apart(by(first), by(id))) return false;
+    if (first && shown.state.unmet(by(first), by(id))) return false;
     if (!first) seen.set(l, id);
     return true;
   });
@@ -166,14 +166,16 @@ function settleTwice(file: Thing, shown: Shown): void {
     const a = wholeOf(lines, first), b = wholeOf(lines, k);
     if (a[1] > b[0]) continue;
     // In Python, `x = 1` further down is ordinary code. Only side by side is it a clash.
-    if (m[2] && b[0] - a[1] > 1) continue;
+    if (m[2] && (b[0] - a[1] > 1 || [first, k].some((x) => (String(lines[x].props.t).match(new RegExp(`(?<![\\p{L}\\p{N}_])${m[2]}(?![\\p{L}\\p{N}_])`, "gu")) ?? []).length > 1))) continue;
     const idsA = ids.slice(...a), idsB = ids.slice(...b);
     if (idsA.map((i) => shown.things.get(i)!.props.t).join("\n").trim() === idsB.map((i) => shown.things.get(i)!.props.t).join("\n").trim()) {
-      idsB.forEach((i) => hide.add(i));
+      if (shown.state.unmet(by(ids[first]), by(ids[k]))) idsB.forEach((i) => hide.add(i));
       continue;
     }
-    idsA.forEach((i) => hide.add(i));
+    idsA.forEach((i) => { hide.add(i); shown.waiting.add(i); });
     const [ca, cb] = [by(ids[first]), by(ids[k])];
+    found.set(key, k);
+    if (ca.who === cb.who) continue;
     shown.choices.push({
       id: `twice:${ids[first]}:${ids[k]}`, kind: "twice", thing: ids[first], key: m[1] ?? m[2], before: null,
       options: [
@@ -183,7 +185,6 @@ function settleTwice(file: Thing, shown: Shown): void {
       now: 1,
       picks: [[{ o: "del", ids: idsB }], [{ o: "del", ids: idsA }]],
     });
-    found.set(key, k);
   }
   if (hide.size) file.kids.lines = ids.filter((id) => !hide.has(id));
 }
