@@ -39,6 +39,8 @@ export interface FolderNote {
   used?: number;
   /** It was taken away, because the idea is finished. But a program that still has a file open may save it there again. */
   over?: true;
+  /** Where it was before the project got a new name, and what it had shown there. A program that was open then makes the old folder again when it saves. */
+  was?: Pick<FolderNote, "dir" | "shape" | "had">[];
 }
 
 const dataDir = (): string => {

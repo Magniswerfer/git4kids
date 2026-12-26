@@ -79,13 +79,16 @@ const theme = Blockly.Theme.defineTheme("g4k", { name: "g4k", base: Blockly.Them
 /** The drawing machine: a pen with a direction, on a sheet of paper. */
 const MACHINE = `
 const cv=document.querySelector("canvas"),g=cv.getContext("2d"),out=document.querySelector("p");
-const all=[];let big=1;
+const all=[],box=[0,0,0,0];let big=1,mx=0,my=0;
 const ink=m=>{if(m.r===undefined){g.strokeStyle=m.c;g.lineWidth=m.w;g.beginPath();g.moveTo(m.x,m.y);g.lineTo(m.X,m.Y);g.stroke()}else{g.fillStyle=m.c;g.beginPath();g.arc(m.x,m.y,m.r,0,7);g.fill()}};
-const fit=()=>{const r=devicePixelRatio||1,w=innerWidth,h=innerHeight;cv.width=w*r;cv.height=h*r;const k=r*Math.min(w/480,h/360)/big;g.setTransform(k,0,0,k,w*r/2,h*r/2);g.lineCap="round";g.lineJoin="round";all.forEach(ink)};
+const fit=()=>{const r=devicePixelRatio||1,w=innerWidth,h=innerHeight;cv.width=w*r;cv.height=h*r;const k=r*Math.min(w/480,h/360)/big;g.setTransform(k,0,0,k,w*r/2-mx*k,h*r/2-my*k);g.lineCap="round";g.lineJoin="round";all.forEach(ink)};
 fit();addEventListener("resize",fit);
 const mark=m=>{all.push(m);if(all.length>60000)all.splice(0,20000);
-const k=Math.min(innerWidth/480,innerHeight/360),e=(m.r??m.w/2)+6,need=big=>Math.max(Math.abs(m.x),Math.abs(m.X??0))+e>innerWidth/k/2*big||Math.max(Math.abs(m.y),Math.abs(m.Y??0))+e>innerHeight/k/2*big;
-if(big<24&&need(big)){while(big<24&&need(big))big*=1.25;fit()}else ink(m)};
+const e=(m.r??m.w/2)+6,X=m.X??m.x,Y=m.Y??m.y;
+box[0]=Math.min(box[0],m.x-e,X-e);box[1]=Math.min(box[1],m.y-e,Y-e);box[2]=Math.max(box[2],m.x+e,X+e);box[3]=Math.max(box[3],m.y+e,Y+e);
+const k=Math.min(innerWidth/480,innerHeight/360),w=innerWidth/k/2,h=innerHeight/k/2;
+if(big<24&&(box[0]<mx-w*big||box[2]>mx+w*big||box[1]<my-h*big||box[3]>my+h*big)){
+mx=(box[0]+box[2])/2;my=(box[1]+box[3])/2;const need=Math.max((box[2]-box[0])/2/w,(box[3]-box[1])/2/h);if(need>big)big=Math.min(24,need*1.12);fit()}else ink(m)};
 addEventListener("message",e=>{if(!e.data||!e.data.photo)return;const c=document.createElement("canvas"),h=c.getContext("2d");c.width=cv.width;c.height=cv.height;h.fillStyle="#fff";h.fillRect(0,0,c.width,c.height);h.drawImage(cv,0,0);if(out.textContent){const r=devicePixelRatio||1;h.fillStyle="#1d2340";h.font=22*r+"px sans-serif";h.textAlign="center";h.fillText(out.textContent,c.width/2,32*r)}parent.postMessage({is:"photo",url:c.toDataURL("image/png")},"*")});
 const s={x:0,y:0,d:-90,down:true,c:"#1d2340",w:5};let n=0;
 const soon=()=>new Promise(r=>requestAnimationFrame(r));

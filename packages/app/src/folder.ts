@@ -70,6 +70,28 @@ export class Folder {
   /** Whether this disk would have told us. */
   get tells(): boolean { return canTell(this.dir); }
 
+  /** Moves it, when the project has got a new name. What is saved in the old place after that is still found. */
+  moveTo(to: string): Folder {
+    fs.renameSync(this.dir, to);
+    const { shape, had } = this.note, was = [{ dir: this.dir, shape, had: structuredClone(had) }, ...(this.note.was ?? [])].filter((w) => w.dir !== to).slice(0, 5);
+    return new Folder(this.project, this.lane, { ...this.note, dir: to, was });
+  }
+
+  /** The old places that are back, because a program that was open from before has saved in them. */
+  oldPlaces(): Folder[] {
+    const one = (d: string): string => { try { const s = fs.statSync(d); return `${s.dev} ${s.ino}`; } catch { return ""; } };
+    return (this.note.was ?? []).filter((w) => one(w.dir) && one(w.dir) !== one(this.dir) && Object.keys(w.had).some((n) => fs.existsSync(path.join(w.dir, n))))
+      .map((w) => new Folder(this.project, this.lane, { ...w, at: null, files: {} }));
+  }
+
+  /** What was saved in an old place is in the project, so there can be one folder again. */
+  done(old: Folder): void {
+    const w = this.note.was?.find((x) => x.dir === old.dir);
+    if (w) { w.had = old.note.had; w.shape = old.note.shape; }
+    if (old.note.used) this.note.used = Math.max(this.note.used ?? 0, old.note.used);
+    old.clear();
+  }
+
   /** Did the power go in the middle of a swap? Then put things back where they were. */
   private recover(): void {
     const walk = (dir: string): void => {

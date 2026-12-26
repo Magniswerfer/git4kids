@@ -19,7 +19,12 @@
         else if (!player) return;
         else if (m.do === "start") player.greenFlag();
         else if (m.do === "stop") player.stopAll();
-        else if (m.do === "photo") player.renderer.requestSnapshot(function (url) { tell({ is: "photo", url: url }); });
+        else if (m.do === "photo") {
+          player.renderer.requestSnapshot(function (url) { tell({ is: "photo", url: url }); });
+          // When nothing moves, nothing is drawn, and then there would be no picture either.
+          player.renderer.dirty = true;
+          player.renderer.draw();
+        }
       });
       function load(bytes) {
         if (player) { try { player.stopAll(); player.vm.quit && player.vm.quit(); } catch (e) {} document.getElementById("stage").textContent = ""; }

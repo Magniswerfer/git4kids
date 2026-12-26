@@ -244,7 +244,7 @@ export const W = {
   hubFetch: ["Get it to this computer", "Hent til denne computer"],
   hubThere: ["On the hub", "På hubben"],
   hubOffline: ["The hub cannot be reached. Your work goes there when it can.", "Hubben kan ikke nås. Dit arbejde sendes når det kan lade sig gøre."],
-  hubKey: ["{name} has got a new secret word on the hub. Write it here, and your projects go there again. Everything is still kept on this computer.", "{name} har fået et nyt hemmeligt ord på hubben. Skriv det her, så kommer dine projekter derhen igen. Alt er stadig gemt på computeren."],
+  hubKey: ["The hub does not let {name} in from this computer any more. Did your teacher give you a new secret word? Write it here, and your projects go there again. Everything is still kept on this computer.", "Hubben lukker ikke længere {name} ind fra denne computer. Har du fået et nyt hemmeligt ord af din lærer? Skriv det her, så kommer dine projekter derhen igen. Alt er stadig gemt på computeren."],
   hubAgain: ["Join again", "Gå med igen"],
   hubBack: ["You are on the hub again", "Du er med på hubben igen"],
   signIn: ["Come in", "Kom ind"],

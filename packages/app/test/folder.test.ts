@@ -334,6 +334,39 @@ test("a project gets a new name, and its folder follows when nobody is using it"
   assert.equal(say(again.get(id)!, "a.py"), "one\ntwo\nthree\n");
 });
 
+test("the project got a new name while an editor was open: what is saved in the old folder is still found", () => {
+  const { shelf, home } = computer(), { id, p } = make(shelf, { "a.py": "one\ntwo\nthree\n" }), was = shelf.folderOf(id, MAIN)!.dir;
+  act(p, "Ada", { do: "info", info: { name: "Crab" } });
+  shelf.after(id);
+  const dir = shelf.folderOf(id, MAIN)!.dir;
+  assert.equal(path.basename(dir), "Crab");
+  assert.ok(!fs.existsSync(was));
+  fs.writeFileSync(path.join(dir, "a.py"), "one\ntwo\nthree\nfour\n");
+  shelf.takeIn(id, true);
+  // The editor still has the old text, and makes the old folder again.
+  const save = (name: string, text: string) => { fs.mkdirSync(was, { recursive: true }); fs.writeFileSync(path.join(was, name), text); shelf.takeIn(id, true); };
+  save("a.py", "one!\ntwo\nthree\n");
+  assert.equal(say(p, "a.py"), "one!\ntwo\nthree\nfour\n");
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "one!\ntwo\nthree\nfour\n");
+  assert.ok(!fs.existsSync(was), "there is one folder again");
+  save("a.py", "one!\ntwo!\nthree\n");
+  assert.equal(say(p, "a.py"), "one!\ntwo!\nthree\nfour\n");
+  // Another project gets a folder of its own, not that one.
+  const other = make(shelf, { "a.py": "other\n" });
+  assert.equal(path.basename(shelf.folderOf(other.id, MAIN)!.dir), "Game 2");
+  // A folder of their own with that name, and none of the project's files in it, is left alone.
+  fs.mkdirSync(was); fs.writeFileSync(path.join(was, "letter.txt"), "Dear Bo");
+  shelf.takeIn(id, true);
+  assert.deepEqual(fs.readdirSync(was), ["letter.txt"]);
+  assert.deepEqual([...p.filesAt(MAIN).keys()], ["a.py"]);
+  // Also after git4kids has been closed.
+  shelf.close();
+  save.call(null, "a.py", "one!\ntwo!\nthree!\n");
+  const again = new Shelf(home);
+  again.takeIn(id, true);
+  assert.equal(say(again.get(id)!, "a.py"), "one!\ntwo!\nthree!\nfour\n");
+});
+
 test("the disk dies: everything comes back from the second copy", () => {
   const { shelf, home, dir } = computer();
   const usb = path.join(dir, "usb");

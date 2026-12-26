@@ -167,6 +167,24 @@ test("a web game: the editor adds nothing of its own, and a mistake is told wher
   await page.click("text=Guess");
 });
 
+test("a picture of the game goes in the logbook, from Scratch and from blocks", async () => {
+  const make = async (kind, name) => { await page.goto(at); await page.click("text=New project"); await page.click(`.kinds >> text=${kind}`); await page.fill("#new .field input", name); await page.click("text=Make it"); await page.waitForSelector(".composer"); };
+  const drawn = (sel) => page.$eval(sel, async (img) => { await img.decode(); const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight; const g = c.getContext("2d"); g.drawImage(img, 0, 0); return new Set(new Uint32Array(g.getImageData(0, 0, c.width, c.height).data.buffer)).size; });
+  await make("Scratch", "Crab");
+  await page.click(".player-bar >> text=Picture");
+  await page.waitForSelector(".attached img");
+  assert.ok(await drawn(".attached img") > 5, "there is something on it, also when the game stands still");
+  await page.click(".composer [type=submit]");
+  await page.waitForSelector(".entry.picture img");
+  await make("Blocks", "Snow");
+  await page.waitForSelector(".blocklyDraggable");
+  await page.click(".code-bar >> text=Run");
+  await page.waitForTimeout(800);
+  await page.click(".room >> text=Picture");
+  await page.waitForSelector(".attached img");
+  assert.ok(await drawn(".attached img") > 1);
+});
+
 test("nothing of this ever left the computer", async () => {
   const away = [];
   page.on("request", (r) => { if (!/^(http:\/\/127\.0\.0\.1:|data:|blob:|about:)/.test(r.url())) away.push(r.url()); });

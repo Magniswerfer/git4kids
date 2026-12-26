@@ -15,7 +15,7 @@ npm install
 npm start
 ```
 
-That builds the screens and opens git4kids in the browser. After the first time, `npm run g4k` is enough. Projects are ordinary folders in `git4kids` in the home folder: open them in Scratch, Thonny or VS Code, save as usual, and every save turns up in the logbook by itself.
+That builds the screens and opens git4kids in the browser. After the first time, `npm run g4k` is enough. Projects are ordinary folders in `git4kids` in the home folder: open them in Scratch, Thonny or VS Code, save as usual, and every save turns up in the logbook by itself. A project that gets a new name gets a folder with that name, once nobody is using the old one.
 
 The language follows the computer, Danish or English, and can be changed in the settings.
 
@@ -60,9 +60,10 @@ That is six teams of each kind. Kids who are online, or put their work together 
 - The history is one file per project, and it is only ever added to. No button, command or error removes anything from it.
 - A change is on the disk before the screen says "Saved". If the power goes halfway through, only the half-written end is repaired; the rest is read as it was.
 - Typing is noted in the browser on every key press and handed over about a second later. If the program or the browser dies, it is handed over next time.
-- Settings can point to a second place, such as a USB stick or a cloud folder, where everything is kept as well. If one copy is damaged, it is mended from the other.
-- **Find** looks through everything that was ever there, and gets it back with one press.
-- Work saved from a window that has been open for a long time never takes newer work away.
+- Settings can point to a second place, such as a USB stick or a cloud folder, where everything is kept as well. The stick can be taken out at any time: when it is back, both places get what they lack. If one copy is damaged, it is mended from the other.
+- **Find** looks through everything that was ever there, in the project and in every idea, and gets it back with one press.
+- Work saved from a window that has been open for a long time never takes newer work away. It lands too when the idea was kept, put away or got a new name in the meantime.
+- A step can be switched off while a friend is still working on the same thing. Then the friend's work stays, and the logbook says so.
 - Projects can be put away from the shelf, and come back whole.
 - Files git4kids does not understand are kept byte for byte.
 

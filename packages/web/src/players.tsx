@@ -1,7 +1,7 @@
 // Playing a project, now or as it was at some moment. It always runs in a closed room of its own.
 import { useEffect, useRef, useState } from "react";
 import type { FileInfo, Seen } from "@git4kids/desk/types";
-import { fileAt, get, seenArg, toBase64 } from "./api.ts";
+import { fileAt, get, pictureOf, seenArg, toBase64 } from "./api.ts";
 import { Button, Flag, Stop, Trouble } from "./ui.tsx";
 import { useT } from "./words.ts";
 
@@ -73,7 +73,8 @@ export function Room({ page, title, onGo, onPhoto }: { page: string | null; titl
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       const m = e.data as { is: string; say?: Said; to?: string; url?: string };
-      if (m.is === "photo" && m.url?.startsWith("data:image/png")) void fetch(m.url).then((r) => r.blob()).then((b) => photo.current?.(b));
+      const picture = m.is === "photo" && m.url ? pictureOf(m.url) : null;
+      if (picture) photo.current?.(picture);
       if (m.is === "here") frame.current!.contentWindow!.postMessage({ page: now.current ?? "" }, "*");
       if (m.is === "say" && m.say) setSaid((s) => [...s.slice(-199), m.say!]);
       if (m.is === "go" && m.to) go.current?.(m.to);

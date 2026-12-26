@@ -9,7 +9,7 @@ import { marksOfSb3, openSb3, stampOfSb3 } from "@git4kids/core/scratch";
 import { card, safeName } from "@git4kids/desk";
 import type { Card, Found } from "@git4kids/desk/types";
 import { Folder } from "./folder.ts";
-import type { Home } from "./home.ts";
+import type { FolderNote, Home } from "./home.ts";
 
 export interface News { project: string; what: "changed" | "folder" | "downloads" | "found" | "new" | "less" | "in" | "awake" | "hello"; lane?: string; text?: string; change?: string }
 
@@ -163,7 +163,9 @@ export class Shelf {
   /** Gives every project, and every try-out that is still going, a folder of its own. */
   private openFolders(starting = false): void {
     const notes = this.home.folders();
-    const taken = new Set([...Object.values(notes).flatMap((n) => Object.values(n).map((x) => x.dir)), ...[...this.folders.values()].flatMap((m) => [...m.values()].map((f) => f.dir))].map((d) => d.toLowerCase()));
+    // A new project does not get a folder that another one had before: a program may still save in it.
+    const places = (n: FolderNote): string[] => [n.dir, ...(n.was ?? []).map((w) => w.dir)];
+    const taken = new Set([...Object.values(notes).flatMap((n) => Object.values(n).flatMap(places)), ...[...this.folders.values()].flatMap((m) => [...m.values()].flatMap((f) => places(f.note)))].map((d) => d.toLowerCase()));
     let fresh = false;
     for (const [id, p] of this.projects) {
       let mine = this.folders.get(id);
@@ -201,10 +203,10 @@ export class Shelf {
       if (!fs.existsSync(dir) || f.inUse || !(starting || f.tells)) continue;
       // A disk that sees no difference between "game" and "Game" says that the new one is there already.
       let to = path.join(home, plain);
-      if (to.toLowerCase() !== dir.toLowerCase()) for (let n = 2; taken.has(to.toLowerCase()) || fs.existsSync(to); n++) to = path.join(home, `${plain} ${n}`);
-      try { fs.renameSync(dir, to); } catch { continue; }
+      const own = new Set(f.note.was?.map((w) => w.dir));
+      if (to.toLowerCase() !== dir.toLowerCase()) for (let n = 2; (taken.has(to.toLowerCase()) && !own.has(to)) || fs.existsSync(to); n++) to = path.join(home, `${plain} ${n}`);
+      try { mine.set(lane, f.moveTo(to)); } catch { continue; }
       taken.add(to.toLowerCase());
-      mine.set(lane, new Folder(p, lane, { ...f.note, dir: to }));
       did = true;
     }
     return did;
@@ -237,7 +239,8 @@ export class Shelf {
     let changed = false, notes = false;
     // First everything that was saved in any of them is taken in, and only then are they brought up to date.
     const all = [...(this.folders.get(id) ?? [])].map(([lane, f]) => ({ lane, f, had: JSON.stringify(f.note.files) }));
-    for (const { lane, f } of all) {
+    const old = all.flatMap(({ lane, f }) => f.oldPlaces().map((o) => ({ lane, f: o, now: f })));
+    for (const { lane, f } of [...all, ...old]) {
       const l = p.lanes.get(lane);
       const r = f.pull(this.home.settings.who || "?", Date.now() + (sure ? 10_000 : 0));
       if (r) notes = true;
@@ -251,6 +254,7 @@ export class Shelf {
         for (const u of r.unsure) this.tell({ project: id, what: "less", lane, text: u.file, change: u.change });
       }
     }
+    for (const { f, now } of old) if (Object.keys(f.note.files).length) { now.done(f); notes = true; }
     for (const { lane, f, had } of all) {
       // A folder that was theirs before it was a project is never taken away.
       const ours = path.dirname(path.resolve(f.dir)) === path.resolve(this.home.projects);

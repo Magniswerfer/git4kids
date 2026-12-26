@@ -134,6 +134,8 @@ export const toBase64 = (b: Uint8Array): string => {
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
   return btoa(s);
 };
+/** A picture as the closed rooms send it. The page may not fetch such an address, so it is unpacked by hand. */
+export const pictureOf = (url: string): Blob | null => { const m = /^data:(image\/\w+);base64,(.*)$/s.exec(url); return m && new Blob([Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0))], { type: m[1] }); };
 export const bytesOf = async (f: Blob): Promise<Uint8Array> => new Uint8Array(await f.arrayBuffer());
 
 export function download(url: string): void {

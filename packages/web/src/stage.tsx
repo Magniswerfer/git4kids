@@ -1,7 +1,7 @@
 // The left page: the project itself. Scratch is played here, blocks and code are made here.
 import { Suspense, lazy, useEffect, useState } from "react";
 import type { FileInfo, Overview } from "@git4kids/desk/types";
-import { act, call, changed, download, fileAt, get, seenArg, useData, usePress } from "./api.ts";
+import { act, call, changed, download, fileAt, get, pictureOf, seenArg, useData, usePress } from "./api.ts";
 import { openFolder } from "./book.tsx";
 import { useHello } from "./hello.ts";
 import type { Keeping } from "./keeping.ts";
@@ -46,7 +46,7 @@ function ScratchStage({ overview: o, file: f, readOnly, onPhoto, onFiles }: Prop
   const { data: where } = useData<{ dir: string | null; trouble: string | null; used: boolean }>(hello.place === "here" ? `p/${id}/where?lane=${lane}` : null);
   // Only somebody who has the file open in Scratch has to open it again.
   const others = (hello.place === "hub" || where?.used) && o.last && !o.last.who.split(" & ").some((w) => hello.who.split(" & ").includes(w)) ? o.last.who : null;
-  const photo = onPhoto && ((url: string) => void fetch(url).then((r) => r.blob()).then(onPhoto));
+  const photo = onPhoto && ((url: string) => { const b = pictureOf(url); if (b) onPhoto(b); });
   return (
     <>
       <ScratchPlayer project={id} lane={lane} name={f.name} rev={seenArg(o.moment)} onPhoto={photo} />
