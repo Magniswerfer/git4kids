@@ -1,1 +1,0 @@
-{ "name": "@git4kids/cli", "version": "0.1.0", "type": "module", "license": "MIT", "bin": { "g4k": "./src/main.ts" }, "dependencies": { "@git4kids/core": "0.1.0" } }

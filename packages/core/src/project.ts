@@ -120,6 +120,8 @@ export class Project {
   /** Every change in the order this program heard of it. */
   private heard: Change[] = [];
   private laneRev = 0;
+  /** Goes up whenever a page or a star changes. */
+  pagesRev = 0;
   private forked = new Map<string, Change[]>();
   /** Problems found while reading (a damaged record, say). Shown, never hidden. */
   problems: string[] = [];
@@ -168,8 +170,8 @@ export class Project {
     if (old && (old.at > r.at || (old.at === r.at && old.by >= r.by))) return true;
     this.newest.set(slot, { at: r.at, by: r.by });
     if (r.t === "lane") { this.lanes.set(r.lane.id, r.lane); this.laneRev++; }
-    else if (r.t === "page") this.pages.set(r.page.id, r.page);
-    else if (r.t === "star") this.stars.set(r.star.id, r.star);
+    else if (r.t === "page") { this.pages.set(r.page.id, r.page); this.pagesRev++; }
+    else if (r.t === "star") { this.stars.set(r.star.id, r.star); this.pagesRev++; }
     else this.info = r.info;
     return true;
   }
@@ -389,6 +391,14 @@ export class Project {
   /** The project in a lane, right now. */
   shown(laneId: string): Shown {
     return this.current(laneId).shown;
+  }
+
+  /** What it would look like if these steps were taken. Nothing is written down. */
+  imagine(laneId: string, ops: Op[]): Shown {
+    const v = this.view(laneId);
+    const s = State.play(v.changes, v.off);
+    s.apply(this.draft(laneId, "", ops, v.seen, 0));
+    return tidy(s);
   }
 
   shownAt(laneId: string, moment: Seen): Shown {
@@ -815,13 +825,15 @@ function copyThing(id: string, from: Things, to: Things): void {
   for (const slot in t.kids) for (const k of t.kids[slot]) copyThing(k, from, to);
 }
 
-function similar(a: Uint8Array | null, b: Uint8Array, kind: string): boolean {
-  if (!a) return false;
+const similar = (a: Uint8Array | null, b: Uint8Array, kind: string): boolean => !!a && likeness(a, b, kind) >= 0.5;
+
+/** 0: nothing in common. 1: the same. */
+export function likeness(a: Uint8Array, b: Uint8Array, kind: string): number {
   const f = formatOf(kind);
   let ma: Map<string, number>, mb: Map<string, number>;
-  try { ma = f.marks(a); mb = f.marks(b); } catch { return false; }
+  try { ma = f.marks(a); mb = f.marks(b); } catch { return 0; }
   let shared = 0, total = 0;
   for (const [k, n] of ma) { total += n; shared += Math.min(n, mb.get(k) ?? 0); }
   for (const n of mb.values()) total += n;
-  return total > 0 && (2 * shared) / total >= 0.5;
+  return total > 0 ? (2 * shared) / total : 0;
 }

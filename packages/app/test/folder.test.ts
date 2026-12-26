@@ -1,0 +1,201 @@
+// An ordinary folder and a pile, kept in step. Whatever a program does in the folder, nothing may get lost.
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { after, test } from "node:test";
+import { MAIN } from "@git4kids/core";
+import type { Project } from "@git4kids/core";
+import { act } from "@git4kids/desk";
+import { starter } from "@git4kids/desk/starters";
+import { openSb3 } from "@git4kids/core/scratch";
+import { packSb3 } from "@git4kids/core/kit";
+import { Home } from "../src/home.ts";
+import { Shelf } from "../src/shelf.ts";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "g4k-app-"));
+after(() => fs.rmSync(root, { recursive: true, force: true }));
+let n = 0;
+
+function computer(): { shelf: Shelf; home: Home; dir: string } {
+  const dir = path.join(root, `c${n++}`);
+  const home = new Home(path.join(dir, "data"), path.join(dir, "projects"));
+  home.set({ who: "Ada", lang: "en" });
+  return { shelf: new Shelf(home), home, dir };
+}
+const enc = new TextEncoder();
+const make = (s: Shelf, files: Record<string, string>): { p: Project; dir: string; id: string } => {
+  const p = s.create("Ada", "Game", "code", "red", new Map(Object.entries(files).map(([k, v]) => [k, enc.encode(v)])));
+  s.after(p.info.id);
+  return { p, id: p.info.id, dir: s.folders.get(p.info.id)!.get(MAIN)!.dir };
+};
+const say = (p: Project, name: string, lane = MAIN) => new TextDecoder().decode(p.filesAt(lane).get(name));
+
+test("saving in the folder is kept; changes in the project show up in the folder", () => {
+  const { shelf } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\n" });
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "one\n");
+  fs.writeFileSync(path.join(dir, "a.py"), "one\ntwo\n");
+  fs.mkdirSync(path.join(dir, "pics"));
+  fs.writeFileSync(path.join(dir, "pics", "b.txt"), "hi");
+  shelf.takeIn(id, true);
+  assert.equal(say(p, "a.py"), "one\ntwo\n");
+  assert.equal(say(p, "pics/b.txt"), "hi");
+  act(p, "Ada", { do: "undo", lane: MAIN });
+  shelf.after(id);
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "one\n");
+  assert.equal(fs.existsSync(path.join(dir, "pics", "b.txt")), false);
+});
+
+test("a program that still has the old version open does not undo a friend's work", () => {
+  const { shelf } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\ntwo\nthree\n" });
+  fs.writeFileSync(path.join(dir, "a.py"), "one\ntwo\nthree\nfour\n");
+  shelf.takeIn(id, true);
+  p.save(MAIN, new Map([["a.py", enc.encode("BO\none\ntwo\nthree\nfour\n")]]), { who: "Bo", base: p.view(MAIN).seen });
+  shelf.after(id);
+  assert.match(fs.readFileSync(path.join(dir, "a.py"), "utf8"), /^BO/);
+  // The editor never noticed, and saves what it has.
+  fs.writeFileSync(path.join(dir, "a.py"), "one\ntwo\nthree\nfour\nfive\n");
+  shelf.takeIn(id, true);
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "BO\none\ntwo\nthree\nfour\nfive\n");
+  // And taking back what you just wrote yourself is a real change, not an old copy.
+  fs.writeFileSync(path.join(dir, "a.py"), "BO\none\ntwo\nthree\nfour\n");
+  shelf.takeIn(id, true);
+  assert.equal(say(p, "a.py"), "BO\none\ntwo\nthree\nfour\n");
+});
+
+test("a save in the very moment the file is being replaced is not lost", () => {
+  const { shelf } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\n" });
+  p.save(MAIN, new Map([["a.py", enc.encode("one\nBO\n")]]), { who: "Bo", base: p.view(MAIN).seen });
+  // Not noticed yet by anyone when the folder is about to be updated:
+  fs.writeFileSync(path.join(dir, "a.py"), "ADA\none\n");
+  const f = shelf.folders.get(id)!.get(MAIN)!;
+  assert.deepEqual(f.push(), [], "refuses to write over something it has not read");
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "ADA\none\n");
+  shelf.takeIn(id, true);
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "ADA\none\nBO\n");
+  assert.deepEqual(fs.readdirSync(dir), ["a.py"], "nothing left lying about");
+});
+
+test("power cut in the middle of a swap: the file comes back", () => {
+  const { shelf, home } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\n" });
+  shelf.close();
+  fs.renameSync(path.join(dir, "a.py"), path.join(dir, ".g4k-old-01234567-a.py"));
+  fs.writeFileSync(path.join(dir, ".g4k-new-01234567"), "half");
+  const again = new Shelf(home);
+  again.after(id);
+  assert.deepEqual(fs.readdirSync(dir), ["a.py"]);
+  assert.equal(say(again.get(id)!, "a.py"), "one\n");
+  void p;
+});
+
+test("the whole folder disappears: the project does not, and the folder comes back", () => {
+  const { shelf } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\n", "b.py": "two\n" });
+  fs.rmSync(dir, { recursive: true });
+  shelf.takeIn(id, true);
+  assert.equal(p.filesAt(MAIN).size, 2);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["a.py", "b.py"]);
+  // One file taken away on purpose is taken away. It can still be brought back.
+  fs.rmSync(path.join(dir, "b.py"));
+  const later = Date.now() + 60_000;
+  const f = shelf.folders.get(id)!.get(MAIN)!;
+  assert.equal(f.pull("Ada", later), null, "waits a little: many programs save by removing and writing again");
+  f.pull("Ada", later + 3000);
+  assert.deepEqual([...p.filesAt(MAIN).keys()], ["a.py"]);
+  act(p, "Ada", { do: "undo", lane: MAIN });
+  assert.deepEqual([...p.filesAt(MAIN).keys()].sort(), ["a.py", "b.py"]);
+});
+
+test("a try-out has a folder of its own and follows the project", () => {
+  const { shelf, home } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\ntwo\nthree\n" });
+  const { lane } = act(p, "Ada", { do: "try", lane: MAIN, name: "Fly: high/low?" });
+  shelf.after(id);
+  const there = shelf.folders.get(id)!.get(lane!)!.dir;
+  assert.equal(path.dirname(there), home.projects);
+  fs.writeFileSync(path.join(there, "a.py"), "one\ntwo\nthree\nfly\n");
+  fs.writeFileSync(path.join(dir, "a.py"), "ONE\ntwo\nthree\n");
+  shelf.takeIn(id, true);
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "ONE\ntwo\nthree\n");
+  assert.equal(fs.readFileSync(path.join(there, "a.py"), "utf8"), "ONE\ntwo\nthree\nfly\n");
+  act(p, "Ada", { do: "keep", lane: lane! });
+  shelf.after(id);
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "ONE\ntwo\nthree\nfly\n");
+  assert.equal(fs.existsSync(there), false, "tidied away once it is all in the project");
+});
+
+test("half a Scratch file is not taken for a new version", () => {
+  const { shelf } = computer();
+  const files = starter("scratch", "da"), [name, bytes] = [...files][0];
+  const p = shelf.create("Ada", "Krabbe", "scratch", "red", files), id = p.info.id;
+  shelf.after(id);
+  const f = shelf.folders.get(id)!.get(MAIN)!, at = path.join(f.dir, name), moments = p.moments(MAIN).length;
+  fs.writeFileSync(at, bytes.subarray(0, 900));
+  shelf.takeIn(id, true);
+  assert.equal(p.moments(MAIN).length, moments);
+  assert.equal(f.trouble, `unreadable:${name}`);
+  const { json, files: assets } = openSb3(bytes)!;
+  json.targets[1].name = "Krebs";
+  delete assets["project.json"];
+  fs.writeFileSync(at, packSb3(json, assets));
+  shelf.takeIn(id, true);
+  assert.equal(f.trouble, null);
+  assert.equal(openSb3(p.filesAt(MAIN).get(name)!)!.json.targets[1].name, "Krebs");
+});
+
+test("Scratch in the browser: saves in Downloads find their own way home", () => {
+  const { shelf, home, dir } = computer();
+  process.env.GIT4KIDS_DOWNLOADS = path.join(dir, "Downloads");
+  fs.mkdirSync(process.env.GIT4KIDS_DOWNLOADS);
+  home.set({ downloads: true });
+  const files = starter("scratch", "en"), [name, bytes] = [...files][0];
+  const p = shelf.create("Ada", "Crab", "scratch", "red", files);
+  const { json, files: assets } = openSb3(bytes)!;
+  delete assets["project.json"];
+  json.targets[1].x = 77;
+  json.targets[1].name = "Crabby";
+  const at = path.join(process.env.GIT4KIDS_DOWNLOADS, "Something else (3).sb3");
+  fs.writeFileSync(at, packSb3(json, assets));
+  const old = new Date(Date.now() - 5000);
+  fs.utimesSync(at, old, old);
+  shelf.tick();
+  assert.equal(openSb3(p.filesAt(MAIN).get(name)!)!.json.targets[1].name, "Crabby");
+  assert.ok(fs.existsSync(at), "the download itself is left alone");
+  delete process.env.GIT4KIDS_DOWNLOADS;
+});
+
+test("the disk dies: everything comes back from the second copy", () => {
+  const { shelf, home, dir } = computer();
+  const usb = path.join(dir, "usb");
+  fs.mkdirSync(usb);
+  const { id, p } = make(shelf, { "a.py": "one\n" });
+  home.set({ second: usb });
+  shelf.open();
+  shelf.get(id)!.save(MAIN, new Map([["a.py", enc.encode("one\ntwo\n")]]), { who: "Ada", base: shelf.get(id)!.view(MAIN).seen });
+  shelf.close();
+  fs.rmSync(home.piles, { recursive: true });
+  const fresh = new Home(path.join(dir, "new data"), path.join(dir, "new projects"));
+  fresh.set({ who: "Ada", second: usb });
+  const back = new Shelf(fresh);
+  assert.equal(say(back.get(id)!, "a.py"), "one\ntwo\n");
+  void p;
+});
+
+test("a project carried to a friend on a USB stick and back again", () => {
+  const a = computer(), b = computer();
+  b.home.set({ who: "Bo" });
+  const { p, id } = make(a.shelf, { "a.py": "one\ntwo\nthree\n" });
+  const pack = (s: Shelf) => fs.readFileSync(path.join(s.home.piles, `${id}.g4k`));
+  b.shelf.take(new Uint8Array(pack(a.shelf)));
+  const theirs = b.shelf.folders.get(id)!.get(MAIN)!.dir;
+  b.shelf.after(id);
+  fs.writeFileSync(path.join(theirs, "a.py"), "one\ntwo\nthree\nBO\n");
+  b.shelf.takeIn(id, true);
+  p.save(MAIN, new Map([["a.py", enc.encode("ADA\none\ntwo\nthree\n")]]), { who: "Ada", base: p.view(MAIN).seen });
+  a.shelf.take(new Uint8Array(pack(b.shelf)));
+  assert.equal(say(p, "a.py"), "ADA\none\ntwo\nthree\nBO\n");
+});

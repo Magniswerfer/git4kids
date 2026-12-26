@@ -1,0 +1,211 @@
+// One project, as the screens see it. Nothing in here knows whether it runs on a
+// kid's own computer or on a hub: that is decided by whoever calls it.
+import { MAIN, ROOT, findIn, hashOf, laneOf, makersOf, sharesOf, stepsOf, storyOf } from "@git4kids/core";
+import type { Files, OpenChoice, Project, Seen, Shown } from "@git4kids/core";
+import { compare, scriptsAsText } from "@git4kids/core/compare";
+import type { Act, Card, ChoiceOptionView, ChoiceView, FileInfo, LaneInfo, Overview, SaveReply } from "./types.ts";
+
+/** Something the person can do something about, said plainly. */
+export class Oops extends Error {
+  status: number;
+  constructor(say: string, status = 400) { super(say); this.status = status; }
+}
+
+const cached = <T>(p: Project, store: WeakMap<Project, Map<string, { key: string; val: T }>>, name: string, key: string, make: () => T): T => {
+  let m = store.get(p);
+  if (!m) store.set(p, (m = new Map()));
+  const old = m.get(name);
+  if (old?.key === key) return old.val;
+  const val = make();
+  m.set(name, { key, val });
+  return val;
+};
+const stories = new WeakMap<Project, Map<string, { key: string; val: ReturnType<typeof storyOf> }>>();
+const momentKey = (s: Seen): string => Object.keys(s).sort().map((k) => `${k}:${s[k]}`).join();
+
+export function filesOf(shown: Shown): FileInfo[] {
+  return (shown.things.get(ROOT)?.kids.files ?? []).map((id) => {
+    const f = shown.things.get(id)!;
+    return { name: String(f.props.name), kind: f.kind, size: f.kids.lines?.length ?? f.kids.targets?.length ?? f.kids.scripts?.length ?? 0 };
+  });
+}
+
+export function laneInfo(p: Project, id: string): LaneInfo {
+  const l = p.lane(id);
+  if (id === MAIN) return { ...l, extra: 0 };
+  let extra = 0;
+  const off = p.view(id).off;
+  for (const c of p.view(id).changes) if (laneOf(c.stream) === id && !off.has(c.id)) extra++;
+  return { ...l, extra };
+}
+
+export function overview(p: Project, lane: string, who: string): Overview {
+  if (!p.lanes.has(lane)) throw new Oops("That try-out is not here", 404);
+  const shown = p.shown(lane), view = p.view(lane), last = view.changes.at(-1);
+  return {
+    info: p.info,
+    lane: laneInfo(p, lane),
+    lanes: [...p.lanes.keys()].map((l) => laneInfo(p, l)).sort((a, b) => (a.id === MAIN ? -1 : b.id === MAIN ? 1 : a.when - b.when)),
+    moment: view.seen,
+    files: filesOf(shown),
+    canUndo: !!p.latestBy(lane, who),
+    canRedo: !!p.undone(lane, who),
+    choices: shown.choices.filter((c) => !c.small).length,
+    small: shown.choices.filter((c) => c.small).length,
+    people: sharesOf(p, lane),
+    last: last ? { who: last.who, when: last.when } : null,
+    steps: story(p, lane).filter((e) => e.t === "step").length,
+    problems: p.problems.slice(-20),
+  };
+}
+
+export function card(p: Project): Card {
+  const view = p.view(MAIN);
+  const pages = [...p.pages.values()].filter((x) => !x.removed);
+  return {
+    id: p.info.id, name: p.info.name, kind: p.info.kind, color: p.info.color,
+    last: Math.max(view.changes.at(-1)?.when ?? 0, ...pages.map((x) => x.when)),
+    people: [...new Set([...Object.keys(sharesOf(p)), ...pages.map((x) => x.who)])].filter(Boolean).slice(0, 8),
+    choices: p.choices(MAIN).filter((c) => !c.small).length,
+    steps: story(p, MAIN).filter((e) => e.t === "step").length,
+  };
+}
+
+export function story(p: Project, lane: string): ReturnType<typeof storyOf> {
+  const key = `${momentKey(p.view(lane).seen)}|${p.pagesRev}`;
+  return cached(p, stories, lane, key, () => storyOf(p, lane));
+}
+
+export const parts = (p: Project, lane: string, from: Seen, to: Seen, locale: string) => compare(p.shownAt(lane, from), p.shownAt(lane, to), locale);
+
+// -------------------------------------------------------------------- choices
+
+/** Each choice with its options drawn out: not "a or b?" but what each would really give. */
+export function choices(p: Project, lane: string, locale: string): ChoiceView[] {
+  const shown = p.shown(lane);
+  return shown.choices.map((c) => ({
+    id: c.id, kind: c.kind, small: !!c.small, key: c.key, now: c.now,
+    in: homeName(shown, c.thing),
+    options: c.options.map((o, i) => ({ who: o.who, when: o.when, ...picture(p, lane, shown, c, i, locale) })),
+  }));
+}
+
+function homeName(shown: Shown, id: string): string {
+  for (let n = shown.state.nodes.get(id), hops = 0; n && hops < 5000; hops++, n = shown.state.nodes.get(n.parent)) {
+    if (n.kind === "sprite" || n.kind === "stage" || n.parent === ROOT) return String(n.now.get("name")?.at(-1)?.val ?? "");
+  }
+  return "";
+}
+
+function picture(p: Project, lane: string, shown: Shown, c: OpenChoice, i: number, locale: string): Omit<ChoiceOptionView, "who" | "when"> {
+  const o = c.options[i];
+  if (c.kind === "picture") {
+    const pic = o.value as { blob?: string; dataFormat?: string } | null;
+    const type = { svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", wav: "audio/wav", mp3: "audio/mpeg" }[pic?.dataFormat ?? ""] ?? "application/octet-stream";
+    return pic?.blob ? { media: { blob: pic.blob, type } } : {};
+  }
+  const then = p.imagine(lane, c.picks[i]);
+  const node = shown.state.nodes.get(c.thing);
+  let script: string | undefined, file: string | undefined;
+  for (let n = node, hops = 0; n && hops < 5000; hops++, n = shown.state.nodes.get(n.parent)) {
+    if (n.kind === "script") script = n.id;
+    if (n.parent === ROOT) file = n.id;
+  }
+  const f = file ? then.things.get(file) : undefined;
+  if (f?.kind === "scratch" && script) {
+    // A tidied script may live under another name; fall back to the one that holds the block.
+    const texts = scriptsAsText(f, then.things, locale);
+    const t = texts.get(script)?.text;
+    if (t) return { script: t };
+  }
+  if (f?.kind === "text") {
+    const lines = (f.kids.lines ?? []).map((id) => then.things.get(id)!);
+    const mine = new Set(c.picks.flat().flatMap((op) => (op.o === "del" || op.o === "back" ? op.ids : op.o === "set" ? [op.id] : [])));
+    const hit = lines.map((l, k) => (mine.has(l.id) ? k : -1)).filter((k) => k >= 0);
+    const anchor = hit.length ? hit : [Math.max(0, neighbour(shown, c.thing, lines.map((l) => l.id)))];
+    const from = Math.max(0, anchor[0] - 2), to = Math.min(lines.length, anchor.at(-1)! + 3);
+    return { rows: lines.slice(from, to).map((l) => ({ m: mine.has(l.id) ? "+" : " ", t: `${l.props.i}${l.props.t}` })) };
+  }
+  const v = o.value;
+  return { value: typeof v === "string" || typeof v === "number" ? String(v) : JSON.stringify(v) };
+}
+
+/** Where a line that is not on show would have been. */
+function neighbour(shown: Shown, id: string, on: string[]): number {
+  const node = shown.state.nodes.get(id), list = node && shown.state.listOf(node);
+  if (!list) return 0;
+  for (let i = list.indexOf(id) - 1; i >= 0; i--) { const k = on.indexOf(list[i]); if (k >= 0) return k; }
+  return 0;
+}
+
+// --------------------------------------------------------------------- saving
+
+export function save(p: Project, lane: string, files: Files, who: string, base: Seen | undefined, when?: number): SaveReply {
+  const r = p.save(lane, files, { who, base, when });
+  wake(p, lane, who);
+  return { is: r.is, moment: r.moment, woven: r.is === "saved" ? r.woven : base !== undefined && momentKey(base) !== momentKey(p.view(lane).seen) };
+}
+
+/** New work in a try-out that had been kept or put away: then it is not finished after all. */
+function wake(p: Project, lane: string, who: string): void {
+  if (lane !== MAIN && p.lane(lane).is === "aside") p.reopen(who, lane);
+}
+
+const clean = (s: string, most = 80): string => s.replace(/\s+/g, " ").trim().slice(0, most);
+
+/** Names of files that would be trouble on somebody's computer are turned into ones that are not. */
+export function safeName(name: string): string {
+  const parts = name.replace(/\\/g, "/").split("/").map((x) => x.replace(/[<>:"|?*\u0000-\u001f]/g, "").replace(/[. ]+$/g, "").trim()).filter((x) => x && x !== "." && x !== ".." && x.toLowerCase() !== ".git");
+  return parts.map((x) => (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(x) ? `_${x}` : x)).join("/").slice(0, 200) || "file";
+}
+
+export function act(p: Project, who: string, a: Act, when = Date.now()): { lane?: string; page?: string; star?: string } {
+  switch (a.do) {
+    case "undo": case "redo": {
+      const c = a.do === "undo" ? p.undo(a.lane, who, when) : p.redo(a.lane, who, when);
+      if (c?.did && "of" in c.did) for (const id of c.did.of) for (const op of p.change(id)?.ops ?? []) if (op.o === "join" && a.do === "undo") p.reopen(who, op.lane);
+      return {};
+    }
+    case "back": p.goBack(a.lane, who, a.moment, when); return {};
+    case "off": {
+      p.switchOff(a.lane, who, a.changes, when);
+      for (const id of a.changes) for (const op of p.change(id)?.ops ?? []) if (op.o === "join") p.reopen(who, op.lane);
+      return {};
+    }
+    case "on": p.switchOn(a.lane, who, a.changes, when); return {};
+    case "try": return { lane: p.tryOut(who, clean(a.name) || "?", a.lane, when).id };
+    case "keep": p.keepTryOut(who, a.lane, when); return { lane: p.lane(a.lane).on ?? MAIN };
+    case "aside": {
+      const l = p.lane(a.lane);
+      p.setAside(who, a.lane);
+      if (a.why?.trim()) p.addPage({ kind: "decision", who, lane: l.on ?? MAIN, text: a.why.trim(), about: { lane: a.lane, chose: "aside" }, when });
+      return { lane: l.on ?? MAIN };
+    }
+    case "reopen": p.reopen(who, a.lane); return { lane: a.lane };
+    case "name-lane": p.renameLane(who, a.lane, clean(a.name) || "?"); return {};
+    case "bring": p.bring(who, a.into, a.from, a.changes, when); return { lane: a.into };
+    case "choose": if (!p.choose(a.lane, who, a.choice, a.pick, when)) throw new Oops("That choice has already been made", 409); return {};
+    case "star": return { star: p.addStar({ name: clean(a.name) || "★", lane: a.lane, moment: a.moment ?? p.view(a.lane).seen, who, when }).id };
+    case "unstar": { const s = p.stars.get(a.star); if (s) p.addStar({ ...s, removed: true }); return {}; }
+    case "page": {
+      const old = a.page.id ? p.pages.get(a.page.id) : undefined;
+      const data = a.data ? new Uint8Array(Buffer.from(a.data, "base64")) : undefined;
+      if (data && data.length > 60_000_000) throw new Oops("That is too big for a page", 413);
+      // Whoever wrote a page keeps being the one who wrote it.
+      const page = p.addPage({ ...old, ...a.page, who: old?.who ?? who, when: old?.when ?? when, moment: old ? old.moment : a.page.moment ?? p.view(a.page.lane).seen }, data);
+      return { page: page.id };
+    }
+    case "page-gone": { const g = p.pages.get(a.page); if (g) p.addPage({ ...g, removed: true }); return {}; }
+    case "info": p.setInfo(who, { ...p.info, ...a.info, name: a.info.name === undefined ? p.info.name : clean(a.info.name) || p.info.name }); return {};
+    case "file-gone": { p.save(a.lane, without(p.filesAt(a.lane), a.name), { who, base: p.view(a.lane).seen, whole: true, when }); return {}; }
+    case "file-name": {
+      const files = p.filesAt(a.lane), to = safeName(a.to);
+      if (files.has(to)) throw new Oops("There is already a file with that name", 409);
+      p.save(a.lane, new Map([...files].map(([n, b]) => [n === a.name ? to : n, b])), { who, base: p.view(a.lane).seen, whole: true, when });
+      return {};
+    }
+  }
+}
+const without = (f: Files, name: string): Files => new Map([...f].filter(([n]) => n !== name));
+
+export { MAIN, findIn, hashOf, makersOf, stepsOf };

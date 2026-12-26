@@ -6,6 +6,7 @@
 // readable and everything after it carries on.
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { hashOf, text, useHasher, utf8 } from "./bytes.ts";
@@ -238,4 +239,26 @@ export class FileStore implements Store {
   blobs(): string[] { return [...new Set(this.files.flatMap((f) => [...f.places.keys()]))]; }
   get damaged(): number { return this.files.reduce((n, f) => n + f.damaged + f.tail, 0); }
   close(): void { this.files.forEach((f) => f.close()); }
+}
+
+/** A whole pile as the bytes of one file: for a USB stick, an email or a friend. */
+export function packPile(records: string[], blobs: Uint8Array[]): Uint8Array {
+  return Buffer.concat([HEAD, ...blobs.map((b) => PileFile.pack(BLOB, b)), ...records.map((r) => PileFile.pack(RECORD, utf8(r)))]);
+}
+
+export const looksLikePile = (b: Uint8Array): boolean => Buffer.from(b.subarray(0, HEAD.length)).equals(HEAD);
+
+/** Reads such a file. Damaged parts are skipped, the rest is used. */
+export function openPile(bytes: Uint8Array): { records: string[]; blobs: Uint8Array[] } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "g4k-in-"));
+  try {
+    const file = path.join(dir, "in.g4k");
+    fs.writeFileSync(file, bytes);
+    const s = new FileStore(file);
+    const out = { records: s.records().slice(), blobs: s.blobs().map((h) => s.blob(h)!).filter(Boolean) };
+    s.close();
+    return out;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }

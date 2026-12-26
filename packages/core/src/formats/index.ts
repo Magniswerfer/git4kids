@@ -22,3 +22,12 @@ export function formatsFor(name: string): Format[] {
   if (["json", "blockly", "blocks", "xml", "bky"].includes(ext)) return [blocklyJson, blocklyXml, textFormat, blobFormat];
   return [textFormat, blobFormat];
 }
+
+/** What kind of thing a file is, going by its contents. */
+export function formatKind(name: string, bytes: Uint8Array): string {
+  let n = 0;
+  for (const f of formatsFor(name)) {
+    try { if (f.read(name, bytes, { before: new Map(), out: new Map(), mint: () => `k${n++}`, keepBlob: () => "" })) return f.kind; } catch { /* not this one */ }
+  }
+  return "blob";
+}

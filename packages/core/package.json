@@ -8,7 +8,8 @@
     "./node": "./src/node.ts",
     "./compare": "./src/compare.ts",
     "./kit": "./src/kit.ts",
-    "./togit": "./src/togit.ts"
+    "./togit": "./src/togit.ts",
+    "./scratch": "./src/formats/scratch.ts"
   },
   "dependencies": {
     "acorn": "8.19.2",

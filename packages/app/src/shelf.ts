@@ -1,0 +1,241 @@
+// All the projects on this computer.
+import { randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { MAIN, Project, formatKind, hashOf, likeness } from "@git4kids/core";
+import type { Files, Info } from "@git4kids/core";
+import { FileStore, openPile } from "@git4kids/core/node";
+import { openSb3 } from "@git4kids/core/scratch";
+import { card, safeName } from "@git4kids/desk";
+import type { Card } from "@git4kids/desk/types";
+import { Folder } from "./folder.ts";
+import type { Home } from "./home.ts";
+
+export interface News { project: string; what: "changed" | "folder" | "downloads" | "new"; lane?: string; text?: string }
+
+const newId = (): string => randomBytes(8).toString("hex");
+
+export class Shelf {
+  readonly home: Home;
+  projects = new Map<string, Project>();
+  folders = new Map<string, Map<string, Folder>>();
+  warnings = new Set<string>();
+  /** Called whenever something happened that a screen would want to know. */
+  tell: (n: News) => void = () => {};
+  private opened = Date.now();
+  private fetched = new Map<string, string>();
+
+  constructor(home: Home) {
+    this.home = home;
+    this.open();
+  }
+
+  private get second(): string | null {
+    const s = this.home.settings.second;
+    return s ? path.join(s, "git4kids backup") : null;
+  }
+
+  /** Reads every pile, here and in the second place. What one of them lacks is filled in from the other. */
+  open(): void {
+    for (const p of this.projects.values()) (p.store as FileStore).close();
+    this.projects.clear();
+    this.warnings.clear();
+    const here = (d: string) => { try { return fs.readdirSync(d).filter((f) => f.endsWith(".g4k")); } catch { return []; } };
+    let second = this.second;
+    if (second) {
+      try { fs.mkdirSync(second, { recursive: true }); } catch { this.warnings.add("second"); second = null; }
+    }
+    for (const f of new Set([...here(this.home.piles), ...(second ? here(second) : [])])) {
+      try { this.shelve(this.store(f.slice(0, -4), second)); } catch (e) { this.warnings.add(`pile:${f}: ${(e as Error).message}`); }
+    }
+    this.openFolders();
+  }
+
+  private store(id: string, second = this.second): FileStore {
+    const s = new FileStore(path.join(this.home.piles, `${id}.g4k`), second ? path.join(second, `${id}.g4k`) : undefined);
+    if (s.warnings.length) this.warnings.add("second");
+    return s;
+  }
+
+  private shelve(store: FileStore): Project {
+    const p = Project.open(store, this.home.device);
+    this.projects.set(p.info.id, p);
+    return p;
+  }
+
+  get(id: string): Project | undefined { return this.projects.get(id); }
+
+  create(who: string, name: string, kind: string, color: string, files: Files, chapters: Info["chapters"] = [], dir?: string): Project {
+    const id = newId();
+    fs.mkdirSync(this.home.piles, { recursive: true });
+    const p = Project.create(this.store(id), this.home.device, who, { id, name, kind, color, chapters }, files);
+    this.projects.set(id, p);
+    if (dir) this.folders.set(id, new Map([[MAIN, new Folder(p, MAIN, { dir, bases: [], at: null, files: {} })]]));
+    this.openFolders();
+    this.tell({ project: id, what: "new" });
+    return p;
+  }
+
+  /** Somebody's pile, from a USB stick or an email. Put together with ours if we have it already. */
+  take(bytes: Uint8Array): { project: Project; news: number } {
+    const { records, blobs } = openPile(bytes);
+    const line = records.find((r) => r.startsWith('{"t":"info"'));
+    const id = line && String((JSON.parse(line) as { info: Info }).info.id);
+    if (!id || !/^[\w-]{1,64}$/.test(id)) throw new Error("This is not a git4kids project");
+    const have = this.projects.get(id);
+    if (have) {
+      const news = have.absorb(records, blobs);
+      this.after(id);
+      return { project: have, news };
+    }
+    const s = this.store(id);
+    s.add(records, blobs);
+    const p = this.shelve(s);
+    this.openFolders();
+    this.tell({ project: id, what: "new" });
+    return { project: p, news: records.length };
+  }
+
+  cards(): Card[] {
+    return [...this.projects.values()].map((p) => ({ ...card(p), folder: this.folders.get(p.info.id)?.get(MAIN)?.dir })).sort((a, b) => b.last - a.last);
+  }
+
+  // ---------------------------------------------------------------- folders
+
+  /** Gives every project, and every try-out that is still going, a folder of its own. */
+  private openFolders(): void {
+    const notes = this.home.folders();
+    const taken = new Set([...Object.values(notes).flatMap((n) => Object.values(n).map((x) => x.dir)), ...[...this.folders.values()].flatMap((m) => [...m.values()].map((f) => f.dir))].map((d) => d.toLowerCase()));
+    let fresh = false;
+    for (const [id, p] of this.projects) {
+      let mine = this.folders.get(id);
+      if (!mine) this.folders.set(id, (mine = new Map()));
+      for (const lane of p.lanes.values()) {
+        if (mine.get(lane.id)?.project === p) continue;
+        let note = notes[id]?.[lane.id] ?? mine.get(lane.id)?.note;
+        if (!note) {
+          if (lane.id !== MAIN && lane.is !== "open") continue;
+          const plain = safeName(lane.id === MAIN ? p.info.name : `${p.info.name} - ${lane.name}`).replace(/\//g, "-");
+          let dir = path.join(this.home.projects, plain);
+          for (let n = 2; taken.has(dir.toLowerCase()) || fs.existsSync(dir); n++) dir = path.join(this.home.projects, `${plain} ${n}`);
+          note = { dir, bases: [], at: null, files: {} };
+          fresh = true;
+        }
+        taken.add(note.dir.toLowerCase());
+        mine.set(lane.id, new Folder(p, lane.id, note));
+      }
+    }
+    if (fresh) this.keepNotes();
+  }
+
+  private keepNotes(): void {
+    const all: ReturnType<Home["folders"]> = {};
+    for (const [id, m] of this.folders) for (const [lane, f] of m) (all[id] ??= {})[lane] = f.note;
+    this.home.keepFolders(all);
+  }
+
+  /** Something changed in a project: bring its folders up to date. */
+  after(id: string): void {
+    this.openFolders();
+    this.syncOne(id);
+    this.tell({ project: id, what: "changed" });
+  }
+
+  /** Whatever was saved in the folders since the last look. */
+  takeIn(id: string, sure = false): void {
+    if (this.syncOne(id, sure)) this.tell({ project: id, what: "changed" });
+  }
+
+  private syncOne(id: string, sure = false): boolean {
+    const p = this.projects.get(id);
+    if (!p) return false;
+    let changed = false, notes = false;
+    for (const [lane, f] of this.folders.get(id) ?? []) {
+      const l = p.lanes.get(lane);
+      const had = JSON.stringify(f.note.files);
+      const r = f.pull(this.home.settings.who || "?", Date.now() + (sure ? 10_000 : 0));
+      if (r?.is === "saved") {
+        changed = true;
+        // Someone went on working in a try-out that was finished: then it is not finished.
+        if (lane !== MAIN && l && l.is !== "open") p.reopen(this.home.settings.who || "?", lane);
+        this.tell({ project: id, what: "folder", lane });
+      }
+      if (lane !== MAIN && l && l.is !== "open" && !r) {
+        if (f.note.at && f.clear()) { this.folders.get(id)!.delete(lane); notes = true; }
+        continue;
+      }
+      f.push();
+      if (JSON.stringify(f.note.files) !== had || r) notes = true;
+    }
+    if (notes) this.keepNotes();
+    return changed;
+  }
+
+  /** Looks at everything once. Called about every second, for as long as the program runs. */
+  tick(): void {
+    for (const [id, p] of this.projects) {
+      try {
+        const news = p.refresh();
+        if (news) this.openFolders();
+        const changed = this.syncOne(id);
+        if (news || changed) this.tell({ project: id, what: "changed" });
+      } catch (e) {
+        this.warnings.add(`${p.info.name}: ${(e as Error).message}`);
+      }
+    }
+    if (this.home.settings.downloads) try { this.fetchDownloads(); } catch { /* no such folder, or not allowed */ }
+  }
+
+  /**
+   * Scratch in the browser saves to Downloads as "Game (3).sb3". If it grew out of one of our
+   * projects, it is taken in as a new save. The file itself is left alone.
+   */
+  private fetchDownloads(): void {
+    for (const f of fs.readdirSync(this.home.downloadsDir)) {
+      if (!/\.sb3$/i.test(f)) continue;
+      const at = path.join(this.home.downloadsDir, f), s = fs.statSync(at);
+      const mark = `${s.size}:${s.mtimeMs}`;
+      if (this.fetched.get(at) === mark || s.mtimeMs < this.opened - 60_000 || Date.now() - s.mtimeMs < 700) continue;
+      const bytes = new Uint8Array(fs.readFileSync(at));
+      if (!openSb3(bytes)) continue;
+      this.fetched.set(at, mark);
+      const hit = this.belongsTo(bytes);
+      if (!hit) continue;
+      const r = hit.project.save(hit.lane, new Map([[hit.name, bytes]]), { who: this.home.settings.who || "?" });
+      if (r.is !== "saved") continue;
+      this.after(hit.project.info.id);
+      this.tell({ project: hit.project.info.id, what: "downloads", lane: hit.lane, text: f });
+    }
+  }
+
+  belongsTo(bytes: Uint8Array): { project: Project; lane: string; name: string } | null {
+    let best: { project: Project; lane: string; name: string } | null = null, most = 0.5;
+    for (const p of this.projects.values()) for (const l of p.lanes.values()) {
+      if (l.is !== "open") continue;
+      for (const [name, b] of p.filesAt(l.id)) {
+        if (!/\.sb3$/i.test(name)) continue;
+        const like = likeness(b, bytes, "scratch");
+        if (like > most) { most = like; best = { project: p, lane: l.id, name }; }
+      }
+    }
+    return best;
+  }
+
+  /** Makes a project out of a folder that is there already. */
+  adopt(who: string, dir: string, name = path.basename(dir)): Project {
+    for (const m of this.folders.values()) for (const f of m.values()) if (path.resolve(f.dir) === path.resolve(dir)) return f.project;
+    const p = this.create(who, name, "code", "", new Map(), [], path.resolve(dir));
+    const f = this.folders.get(p.info.id)!.get(MAIN)!;
+    f.pull(who, Date.now() + 10_000);
+    const files = p.filesAt(MAIN);
+    const kinds = [...files].map(([n, b]) => formatKind(n, b));
+    p.setInfo(who, { ...p.info, kind: kinds.includes("scratch") ? "scratch" : kinds.some((k) => k.startsWith("blockly")) ? "blocks" : [...files.keys()].some((n) => /\.html?$/i.test(n)) ? "web" : "code", color: colorFor(p.info.id) });
+    this.after(p.info.id);
+    return p;
+  }
+
+  close(): void { for (const p of this.projects.values()) (p.store as FileStore).close(); }
+}
+
+export const COLORS = ["red", "blue", "green", "yellow", "violet", "orange", "teal", "pink"];
+export const colorFor = (id: string): string => COLORS[parseInt(hashOf(id).slice(0, 6), 16) % COLORS.length];

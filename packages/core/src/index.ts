@@ -9,3 +9,5 @@ export { diffThings } from "./difftree.ts";
 export * from "./story.ts";
 export type { Part, Row, Media } from "./compare.ts";
 export { parentsOf } from "./difftree.ts";
+export { formatKind } from "./formats/index.ts";
+export { goodRecord } from "./checkrecord.ts";
