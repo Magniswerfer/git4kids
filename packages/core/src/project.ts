@@ -115,6 +115,8 @@ export class Project {
   private streams = new Map<string, Change[]>();
   private newest = new Map<string, { at: number; by: string }>();
   private known = new Set<string>();
+  private marksKnown = new Map<string, Map<string, number>>();
+  private marksCount = 0;
   /** The highest place in the agreed order so far. */
   top = 0;
   private cache = new Map<string, Cached>();
@@ -180,6 +182,8 @@ export class Project {
   private place(c: Change): void {
     const s = this.streams.get(c.stream) ?? [];
     if (this.forked.has(c.stream) || s[c.n - 1] || (c.n > 1 && s[c.n - 2] && c.prev && c.prev !== printOf(s[c.n - 2]))) return this.untangle(c);
+    // Something from before has only arrived now: what was worked out about that time no longer holds.
+    if (s.length >= c.n) this.marksKnown.clear();
     s[c.n - 1] = c;
     this.streams.set(c.stream, s);
     this.heard.push(c);
@@ -217,6 +221,7 @@ export class Project {
     for (const x of all) if (!used.has(x)) lay(x, x.n, `${c.stream}.x${prints.get(x)}`);
     this.heard = [...this.streams.values()].flat();
     this.cache.clear();
+    this.marksKnown.clear();
   }
 
   /** Takes in what another program has written to the same pile since we last looked. */
@@ -442,6 +447,8 @@ export class Project {
       last = c;
     }
     if (!fresh.length) return { view: old.view, fresh: 0 };
+    // The missing piece has come, and what we heard before it counts from now on too.
+    if (fresh.some((c) => this.streams.get(c.stream)![seen[c.stream]])) return null;
     for (const c of fresh) old.state.apply(c);
     return { view: { ...old.view, changes: old.view.changes.concat(fresh), seen }, fresh: fresh.length };
   }
@@ -623,12 +630,10 @@ export class Project {
    */
   grewFrom(laneId: string, files: Files, among?: Seen[]): { moment: Seen; exact: boolean } {
     const marks = new Map([...files].map(([n, b]) => [n, formatsFor(n).map((f) => f.marks(b))[0]]));
-    const distance = (shown: Shown): number => {
+    const distance = (seen: Seen): number => {
       let d = 0;
-      const have = this.filesOf(shown);
       for (const [name, m] of marks) {
-        const old = have.get(name);
-        const o = old ? formatsFor(name)[0].marks(old) : new Map<string, number>();
+        const o = this.marksAt(laneId, seen, name);
         for (const [k, n] of m) d += Math.max(0, n - (o.get(k) ?? 0));
         for (const [k, n] of o) d += Math.max(0, n - (m.get(k) ?? 0));
       }
@@ -637,27 +642,46 @@ export class Project {
     if (among?.length) {
       let best = { moment: among[0], d: Infinity };
       for (const m of among) {
-        const d = distance(this.shownAt(laneId, m));
+        const d = distance(m);
         if (d < best.d) best = { moment: m, d };
       }
       return { moment: best.moment, exact: best.d === 0 };
     }
     const moments = this.moments(laneId);
     const picks: number[] = [];
-    for (let i = moments.length - 1, step = 1; i >= 0; i -= step) { picks.push(i); if (picks.length > 40) step = Math.ceil(step * 1.3); }
+    // All of the newest, then fewer and fewer. Always the same old ones, so their marks are known already.
+    for (let i = moments.length - 1, step = 1; i >= 0; i = Math.floor((i - 1) / step) * step) { picks.push(i); if (picks.length > 40 && picks.length % 4 === 0) step *= 2; }
     if (!picks.includes(0) && moments.length) picks.push(0);
     let best = { i: moments.length - 1, d: Infinity };
     const tried = new Set<number>();
     const look = (i: number) => {
       if (i < 0 || i >= moments.length || tried.has(i)) return;
       tried.add(i);
-      const d = distance(this.shownAt(laneId, moments[i].seen));
+      const d = distance(moments[i].seen);
       if (d < best.d || (d === best.d && i > best.i)) best = { i, d };
     };
     for (const i of picks) { look(i); if (best.d === 0) break; }
     // The skipped ones around the best guess might be better still.
     if (best.d > 0) for (let i = best.i - 25; i <= best.i + 25; i++) look(i);
     return moments.length ? { moment: moments[best.i].seen, exact: best.d === 0 } : { moment: {}, exact: false };
+  }
+
+  /** What a file was made of at some moment. The past does not change, so it is worked out once. */
+  private marksAt(laneId: string, seen: Seen, name: string): Map<string, number> {
+    const key = `${this.laneRev}|${laneId}|${name}|${Object.keys(seen).sort().map((s) => `${s}#${seen[s]}`).join()}`;
+    if (!this.marksKnown.size) this.marksCount = 0;
+    let m = this.marksKnown.get(key);
+    if (m) { this.marksKnown.delete(key); this.marksKnown.set(key, m); return m; }
+    m = new Map();
+    const shown = this.shownAt(laneId, seen);
+    for (const id of shown.things.get(ROOT)!.kids.files ?? []) {
+      const f = shown.things.get(id)!, format = formatOf(f.kind);
+      if (f.props.name === name) m = format.marksOf && format === formatsFor(name)[0] ? format.marksOf(f, shown.things) : formatsFor(name)[0].marks(format.write(f, shown.things, (h) => this.needBlob(h)));
+    }
+    this.marksKnown.set(key, m);
+    this.marksCount += m.size;
+    for (const [k, old] of this.marksKnown) { if (this.marksCount < 600_000 || k === key) break; this.marksKnown.delete(k); this.marksCount -= old.size; }
+    return m;
   }
 
   /** Every moment this lane has been through, oldest first. */

@@ -2,20 +2,21 @@
 // and the try-outs as tabs sticking out of the top.
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
-import type { LaneInfo, Overview } from "@git4kids/desk/types";
+import type { LaneInfo, Overview, Part } from "@git4kids/desk/types";
 import { act, call, changed, download, post, useData, useNews, usePress } from "./api.ts";
 import { Choices } from "./choices.tsx";
 import { useHello } from "./hello.ts";
-import { HubPanel } from "./hub.tsx";
+import { HubPanel, LookOnly } from "./hub.tsx";
 import type { Keeping } from "./keeping.ts";
 import { Logbook } from "./logbook.tsx";
+import { Parts } from "./parts.tsx";
 import { People } from "./settings.tsx";
 import { CoverPick, takeFiles } from "./shelf.tsx";
 import { Stage } from "./stage.tsx";
 import { Button, Dialog, DropZone, Face, Field, Trouble, tell } from "./ui.tsx";
 import { useT } from "./words.ts";
 
-type Open = "try" | "keep" | "aside" | "drawer" | "choices" | "take" | "cover" | "hub" | "who" | null;
+type Open = "try" | "keep" | "aside" | "drawer" | "choices" | "take" | "cover" | "hub" | "who" | "different" | null;
 
 export function Book({ id, lane }: { id: string; lane: string }) {
   const { t, oops } = useT(), hello = useHello(), [, go] = useLocation();
@@ -48,7 +49,7 @@ export function Book({ id, lane }: { id: string; lane: string }) {
           <h1><button type="button" disabled={readOnly} title={readOnly ? undefined : t("renameProject")} onClick={() => setOpen("cover")}>{o.info.name}</button></h1>
           <span className="space" />
           {o.info.from && <span className="from">{t("remixOf", { name: o.info.from.name, who: o.info.from.who })}</span>}
-          {(hello.place === "hub" || hello.hub) && <Button className="slim" icon="show" aria-label={t("hub")} onClick={() => setOpen("hub")}>{t("hub")}</Button>}
+          {(hello.place === "hub" || hello.hub) && <Button className="slim" icon="show" aria-label={t("share")} onClick={() => setOpen("hub")}>{t("share")}</Button>}
           <Button className="slim" icon="file" aria-label={t("take")} onClick={() => setOpen("take")}>{t("take")}</Button>
           {hello.place === "here" && <button type="button" className="me" onClick={() => setOpen("who")}><Face who={hello.who} /><span>{hello.who}</span></button>}
         </header>
@@ -59,8 +60,8 @@ export function Book({ id, lane }: { id: string; lane: string }) {
         </nav>
         <div className="book">
           <section className="page project" aria-label={t("project")}>
-            {trying && <Trying lane={o.lane} readOnly={readOnly} onKeep={() => setOpen("keep")} onAside={() => setOpen("aside")} onReopen={() => press(() => act(id, { do: "reopen", lane }))} />}
-            {readOnly && <p className="notice">{t("lookOnly")}</p>}
+            {trying && <Trying lane={o.lane} readOnly={readOnly} onKeep={() => setOpen("keep")} onAside={() => setOpen("aside")} onLook={() => setOpen("different")} onReopen={() => press(() => act(id, { do: "reopen", lane }))} />}
+            {readOnly && <LookOnly id={id} />}
             {(o.choices > 0 || o.small > 0) && !readOnly && (
               <p className={o.choices ? "notice choice-note" : "notice small-note"}><span>{o.choices ? <><b>{o.choices === 1 ? t("choices1") : t("choicesN", { n: o.choices })}.</b> {t("choicesWhy")}</> : t("smallWhy").split(".")[0] + "."}</span><Button onClick={() => setOpen("choices")}>{t("choicesLook")}</Button></p>
             )}
@@ -84,17 +85,25 @@ export function Book({ id, lane }: { id: string; lane: string }) {
       {open === "take" && <Take overview={o} onClose={() => setOpen(null)} />}
       {open === "cover" && <CoverDialog overview={o} onClose={() => setOpen(null)} />}
       {open === "hub" && <HubPanel overview={o} onClose={() => setOpen(null)} />}
+      {open === "different" && <Different overview={o} onClose={() => setOpen(null)} />}
       {open === "who" && <People onClose={() => setOpen(null)} />}
     </DropZone>
   );
 }
 
-function Trying({ lane, readOnly, onKeep, onAside, onReopen }: { lane: LaneInfo; readOnly: boolean; onKeep: () => void; onAside: () => void; onReopen: () => void }) {
-  const { t } = useT();
+/** Everything the try-out would change, before anybody decides. */
+function Different({ overview: o, onClose }: { overview: Overview; onClose: () => void }) {
+  const { t } = useT(), { data: parts, error } = useData<Part[]>(`p/${o.info.id}/compare?lane=${o.lane.id}&from=project`);
+  return <Dialog wide title={t("offerLook")} onClose={onClose}><Trouble error={error} />{parts ? <Parts project={o.info.id} parts={parts} /> : !error && <p className="quiet">{t("loading")}</p>}</Dialog>;
+}
+
+function Trying({ lane, readOnly, onKeep, onAside, onReopen, onLook }: { lane: LaneInfo; readOnly: boolean; onKeep: () => void; onAside: () => void; onReopen: () => void; onLook: () => void }) {
+  const { t } = useT(), offered = /^r/.test(lane.id);
   return (
     <div className="trying">
-      <p>{lane.is === "open" ? t("tryOn") : t(lane.is === "kept" ? "keptNow" : "asideNow", { name: lane.name })}</p>
-      {!readOnly && (lane.is === "open" ? <><Button look="main" disabled={!lane.extra} onClick={onKeep}>{t("keepIt")}</Button><Button onClick={onAside}>{t("putAway")}</Button></> : <Button onClick={onReopen}>{t("pickUp")}</Button>)}
+      <p>{lane.is === "open" ? offered ? <><b>{t("offers", { who: lane.who })}.</b> {t("offerOn")}</> : t("tryOn") : t(lane.is === "kept" ? "keptNow" : "asideNow", { name: lane.name })}</p>
+      {lane.is === "open" && lane.extra > 0 && <Button onClick={onLook}>{t("offerLook")}</Button>}
+      {!readOnly && (lane.is === "open" ? <><Button look="main" disabled={!lane.extra} onClick={onKeep}>{t(offered ? "offerYes" : "keepIt")}</Button><Button onClick={onAside}>{t(offered ? "offerNo" : "putAway")}</Button></> : <Button onClick={onReopen}>{t("pickUp")}</Button>)}
     </div>
   );
 }

@@ -109,20 +109,24 @@ export const scratchFormat: Format = {
   tidy: (file, shown) => tidyScratch(file, shown),
 
   marks(bytes) {
-    const m = new Map<string, number>();
     const out: Things = new Map();
     let n = 0;
     const file = scratchFormat.read("x", bytes, { before: new Map(), out, mint: () => `n${n++}`, keepBlob: hashOf });
-    if (!file) return new Map([[hashOf(bytes), 1]]);
+    return file ? scratchFormat.marksOf!(file, out) : new Map([[hashOf(bytes), 1]]);
+  },
+
+  marksOf(file, out) {
+    const m = new Map<string, number>();
+    // Only names, and the ids Scratch itself gave: ids made up here differ from one reading to the next.
+    const label = (t: Thing): string => (t.kind === "stage" || t.kind === "sprite" || t.kind === "costume" || t.kind === "sound" ? String(t.props.name) : t.kind === "script" ? "" : tail(t.id));
     for (const tid of kids(file, "targets")) {
       const target = at(out, tid);
-      const walk = (id: string, prev: string) => {
-        const t = at(out, id);
-        const props = Object.keys(t.props).filter((k) => k[0] !== "~").sort().map((k) => `${k}=${JSON.stringify(t.props[k])}`).join();
-        if (t.kind !== "script") addMark(m, hashOf(`${target.props.name}|${t.kind === "costume" || t.kind === "sound" ? "" : tail(id)}|${prev}|${props}`).slice(0, 16));
-        for (const s in t.kids) { let p = `${tail(id)}/${s}`; for (const k of t.kids[s]) { walk(k, t.kind === "script" || t.kids[s].length > 1 ? p : ""); p = tail(k); } }
+      const walk = (t: Thing, prev: string) => {
+        const props = Object.keys(t.props).filter((k) => k[0] !== "~" && t.props[k] !== null).sort().map((k) => `${k}=${JSON.stringify(t.props[k]).replace(/"ref":"[^"/]*\//, '"ref":"')}`).join();
+        if (t.kind !== "script") addMark(m, hashOf(`${target.props.name}|${label(t)}|${prev}|${props}`).slice(0, 16));
+        for (const s in t.kids) { let p = `${label(t)}/${s}`; for (const k of t.kids[s]) { const x = at(out, k); walk(x, t.kind === "script" || t.kids[s].length > 1 ? p : ""); p = label(x); } }
       };
-      walk(tid, "");
+      walk(target, "");
     }
     return m;
   },

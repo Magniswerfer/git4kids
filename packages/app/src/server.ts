@@ -113,7 +113,7 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
           const f = shelf.folders.get(parts[1])?.get(url.searchParams.get("lane") ?? MAIN);
           return json({ dir: f?.dir ?? null, trouble: f?.trouble ?? null });
         }
-        if (parts[2] === "club") return json(await clubOf(home, p.info.id, method, method === "GET" ? undefined : readJson(body)));
+        if (parts[2] === "club") return json(await clubOf(home, p, method, method === "GET" ? undefined : readJson(body)));
         if (method === "POST" && parts[2] === "share") { await shareWith(home, p); return json({ ok: true }); }
         // Anything saved from outside comes first, so it can never be overtaken by what happens here.
         if (method !== "GET") shelf.takeIn(p.info.id);

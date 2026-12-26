@@ -30,7 +30,7 @@ export interface Setup {
   sameTime: number;
 }
 
-function firstGame(): Files {
+export function firstGame(): Files {
   const d = dice(5), json = emptyProject(), assets: Assets = {}, md5 = pictureName(hashOf);
   addCostume(json.targets[0], assets, { name: "sky", svg: svg("<g/>", 480, 360), cx: 240, cy: 180 }, md5);
   json.targets[0].variables["first-score"] = ["score", 0];

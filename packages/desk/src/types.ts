@@ -90,6 +90,8 @@ export interface Hello {
   /** Only on a hub. */
   role?: "pupil" | "teacher";
   rooms?: { id: string; name: string }[];
+  /** Teachers need an invitation to start a class on this hub. */
+  invite?: boolean;
 }
 
 export interface Card {

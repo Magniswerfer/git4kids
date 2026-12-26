@@ -31,6 +31,8 @@ export interface Format {
   equal?(a: Uint8Array, b: Uint8Array): boolean;
   /** A bag of small fingerprints, for telling which earlier version a file grew from. */
   marks(bytes: Uint8Array): Map<string, number>;
+  /** The same marks, taken from a file that is in the project already. Only worth having where writing the file out is slow. */
+  marksOf?(file: Thing, things: Things): Map<string, number>;
 }
 
 export const extOf = (name: string): string => /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() ?? "";

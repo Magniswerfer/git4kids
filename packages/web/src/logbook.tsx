@@ -6,6 +6,8 @@ import type { Chapter, Entry, Hit, Overview, Page, Star, Step } from "@git4kids/
 import { sayFacts, upper } from "@git4kids/desk/words";
 import { act, useData, usePress } from "./api.ts";
 import { Composer, PageMedia } from "./composer.tsx";
+import { useHello } from "./hello.ts";
+import { SayIt } from "./hub.tsx";
 import { Hunt } from "./hunt.tsx";
 import { StepView } from "./step.tsx";
 import { Button, Dialog, Face, Field, Icon, Switch, Trouble, tell } from "./ui.tsx";
@@ -18,7 +20,7 @@ export function withChapters(story: Entry[]): (Entry & { chapter?: string })[] {
 }
 
 export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overview: Overview; readOnly?: boolean; hand: Blob | null; taken: () => void; onLane: (l: string) => void }) {
-  const { t, lang } = useT(), id = o.info.id, lane = o.lane.id, [, go] = useLocation();
+  const { t, lang } = useT(), id = o.info.id, lane = o.lane.id, [, go] = useLocation(), hello = useHello();
   const { data: story, error } = useData<Entry[]>(`p/${id}/story?lane=${lane}`);
   const all = useMemo(() => withChapters(story ?? []), [story]);
   const [only, setOnly] = useState<string | null>(null), [writing, setWriting] = useState<string | undefined>(undefined), [step, setStep] = useState<Step | null>(null);
@@ -64,6 +66,7 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
         </ol>
         <div ref={end} />
       </div>
+      {readOnly && hello.place === "hub" && <SayIt project={id} />}
       {!readOnly && <>
         {silent >= 6 && <p className="nudge">{t("nudge")}</p>}
         <Composer project={id} lane={lane} chapter={chapter} hand={hand} taken={taken} />
@@ -100,7 +103,7 @@ function StarLine({ star, project, readOnly }: { star: Star; project: string; re
 }
 
 export function PageLine({ page: p, project, readOnly }: { page: Page; project: string; readOnly?: boolean }) {
-  const { t, lang } = useT(), [text, setText] = useState<string | null>(null), { press, busy, error } = usePress();
+  const { t, lang } = useT(), [text, setText] = useState<string | null>(null), { press, busy, error } = usePress(), hello = useHello(), theirs = (p.kind === "tip" || p.kind === "feedback") && p.who !== hello.who;
   const label = p.kind === "tip" ? t("tip") : p.kind === "feedback" ? t("feedback") : p.about ? t(p.about.chose === "kept" ? "keptAbout" : "asideAbout") : null;
   return (
     <li className={`entry ${p.kind}`}>
@@ -114,7 +117,7 @@ export function PageLine({ page: p, project, readOnly }: { page: Page; project: 
         </form>
       )}
       <footer><Face who={p.who} size={22} /><span>{p.who}</span><time>{clock(lang, p.when)}</time>
-        {!readOnly && text === null && <><Button look="quiet" icon="draw" aria-label={t("edit")} title={t("edit")} onClick={() => setText(p.text ?? "")} /><Button look="quiet" icon="close" aria-label={t("remove")} title={t("remove")} disabled={busy} onClick={() => press(async () => { await act(project, { do: "page-gone", page: p.id }); tell(t("takenOut"), { label: t("undo"), go: () => void act(project, { do: "page", page: { id: p.id, kind: p.kind, lane: p.lane, removed: false } }) }); })} /></>}
+        {!readOnly && text === null && <>{!theirs && <Button look="quiet" icon="draw" aria-label={t("edit")} title={t("edit")} onClick={() => setText(p.text ?? "")} />}<Button look="quiet" icon="close" aria-label={t("remove")} title={t("remove")} disabled={busy} onClick={() => press(async () => { await act(project, { do: "page-gone", page: p.id }); tell(t("takenOut"), { label: t("undo"), go: () => void act(project, { do: "page", page: { id: p.id, kind: p.kind, lane: p.lane, removed: false } }) }); })} /></>}
       </footer>
       <Trouble error={error} />
     </li>

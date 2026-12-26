@@ -20,8 +20,10 @@ import { LangContext, W } from "./words.ts";
 
 const browserLang = navigator.language.toLowerCase().startsWith("da") ? "da" : "en";
 
+const asked = new URLSearchParams(location.search).get("lang");
+
 function App() {
-  const { data: hello, error } = useData<Hello>("hello");
+  const { data: hello, error } = useData<Hello>(asked ? `hello?lang=${asked}` : "hello");
   const lang = hello?.lang ?? browserLang;
   const inside = !!hello?.who;
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);

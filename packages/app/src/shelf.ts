@@ -2,7 +2,7 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { MAIN, Project, formatKind, hashOf, likeness } from "@git4kids/core";
+import { MAIN, goodRecord, Project, formatKind, hashOf, likeness } from "@git4kids/core";
 import type { Files, Info } from "@git4kids/core";
 import { FileStore, openPile } from "@git4kids/core/node";
 import { openSb3 } from "@git4kids/core/scratch";
@@ -79,7 +79,7 @@ export class Shelf {
 
   /** Somebody's pile, from a USB stick or an email. Put together with ours if we have it already. */
   take(bytes: Uint8Array): { project: Project; news: number } {
-    const { records, blobs } = openPile(bytes);
+    const got = openPile(bytes), blobs = got.blobs, records = got.records.filter(goodRecord);
     const line = records.find((r) => r.startsWith('{"t":"info"'));
     const id = line && String((JSON.parse(line) as { info: Info }).info.id);
     if (!id || !/^[\w-]{1,64}$/.test(id)) throw new Error("This is not a git4kids project");
@@ -92,8 +92,7 @@ export class Shelf {
     const s = this.store(id);
     s.add(records, blobs);
     const p = this.shelve(s);
-    this.openFolders();
-    this.tell({ project: id, what: "new" });
+    this.after(id);
     return { project: p, news: records.length };
   }
 

@@ -73,7 +73,7 @@ export function answer(p: Project, who: string, ask: Ask, can: { write: boolean 
       return json({ ...save(p, lane, new Map([[name, ask.body]]), who, undefined), name });
     }
     case "POST act": return json(act(p, who, readJson<Act>(ask.body)));
-    case "GET compare": return json(parts(p, lane, readSeen(need("from"))!, readSeen(q.get("to")) ?? p.view(lane).seen, q.get("locale") ?? lang));
+    case "GET compare": return json(parts(p, lane, need("from") === "project" ? p.view(p.lane(lane).on ?? MAIN).seen : readSeen(need("from"))!, readSeen(q.get("to")) ?? p.view(lane).seen, q.get("locale") ?? lang));
     case "GET choices": return json(choices(p, lane, q.get("locale") ?? lang));
     case "GET find": return json(findIn(p, lane, need("q").slice(0, 200)));
     case "GET makers": return json(makersOf(p, lane, need("name")));

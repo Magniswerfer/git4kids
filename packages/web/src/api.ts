@@ -89,7 +89,7 @@ export function listen(): void {
     const n = JSON.parse(e.data as string) as News;
     listeners.forEach((f) => f(n));
     // Several things often change in the same breath; look once.
-    if (!due.has(n.project)) due.set(n.project, window.setTimeout(() => { due.delete(n.project); changed(`p/${n.project}`); changed("cards"); }, 120));
+    if (!due.has(n.project)) due.set(n.project, window.setTimeout(() => { due.delete(n.project); changed(`p/${n.project}`); changed("cards"); changed("room/"); }, 120));
   };
   let away = false;
   source.onerror = () => { away = true; };

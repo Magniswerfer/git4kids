@@ -72,6 +72,7 @@ export function Shelf() {
         <h1>{t("shelf")}</h1>
         <span className="space" />
         {hello.place === "here" && <button type="button" className="me" onClick={() => setOpen("who")}><Face who={hello.who} /><span>{hello.who}</span></button>}
+        {hello.place === "hub" && <span className="me"><Face who={hello.who} /><span>{hello.who}</span></span>}
         <Button look="quiet" icon="gear" aria-label={t("settings")} title={t("settings")} onClick={() => setOpen("settings")} />
       </header>
       <main className="shelf">

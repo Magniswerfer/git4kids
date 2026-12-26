@@ -1,6 +1,7 @@
 // Keeping projects in step with a hub. Only for projects somebody has chosen to share, and
 // only when there is a hub at all. Everything works the same without one.
 import * as path from "node:path";
+import { goodRecord } from "@git4kids/core";
 import type { Project } from "@git4kids/core";
 import { Oops } from "@git4kids/desk";
 import { printOf } from "@git4kids/desk/sync";
@@ -71,8 +72,12 @@ export async function fetchFrom(shelf: Shelf, id: string): Promise<void> {
   writeWhole(sharedFile(shelf.home), JSON.stringify([...new Set([...shared(shelf.home), id])]));
 }
 /** What is around a project on the hub, asked for on behalf of the screens here. */
-export const clubOf = (home: Home, id: string, method: string, body?: unknown): Promise<unknown> => {
+export const clubOf = async (home: Home, p: Project, method: string, body?: unknown): Promise<unknown> => {
+  const id = p.info.id;
   if (!home.settings.hub) throw new Oops("You have not joined a hub yet");
+  if (!shared(home).includes(id)) return null;
+  // What is offered or shown is what is here now, not what was sent a moment ago.
+  if (method !== "GET") await syncProject(home, p);
   return ask(home.settings.hub, method, `p/${encodeURIComponent(id)}/club`, body);
 };
 export const onHub = (home: Home): Promise<unknown> => (home.settings.hub ? ask(home.settings.hub, "GET", "cards") : Promise.resolve([]));
@@ -109,7 +114,7 @@ export async function syncProject(home: Home, p: Project): Promise<number> {
     mine.forEach((h) => link.blobs.add(h));
   }
   for (let i = 0; i < (send?.length ?? 0); i += 500) await ask(hub, "POST", `${at}/records`, { records: send!.slice(i, i + 500) });
-  const news = p.absorb(records, fresh);
+  const news = p.absorb(records.filter(goodRecord), fresh);
   links.set(linkOf(home, id), link);
   return news;
 }

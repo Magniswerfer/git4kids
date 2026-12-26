@@ -201,7 +201,8 @@ export function act(p: Project, who: string, a: Act, when = Date.now()): { lane?
       const old = a.page.id ? p.pages.get(a.page.id) : undefined;
       const data = a.data ? new Uint8Array(Buffer.from(a.data, "base64")) : undefined;
       if (data && data.length > 60_000_000) throw new Oops("That is too big for a page", 413);
-      // Whoever wrote a page keeps being the one who wrote it.
+      // Whoever wrote a page keeps being the one who wrote it, and nobody puts words in a teacher's or a friend's mouth.
+      if (old && (old.kind === "tip" || old.kind === "feedback") && old.who !== who && a.page.text !== undefined && a.page.text !== old.text) throw new Oops("Only the one who wrote it can change it", 403);
       const page = p.addPage({ ...old, ...a.page, who: old?.who ?? who, when: old?.when ?? when, moment: old ? old.moment : a.page.moment ?? p.view(a.page.lane).seen }, data);
       return { page: page.id };
     }

@@ -27,8 +27,11 @@ const printOfKey = (key: string): string => createHash("sha256").update(key).dig
 // No letters or digits that look like each other.
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const newCode = (): string => Array.from({ length: 6 }, () => LETTERS[randomInt(LETTERS.length)]).join("");
-const WORDS = "abe bil bjørn blomst bold drage due fisk frø giraf hane haj hest hval is kage kaktus kat krabbe lampe løve måne mus næse orm panda pære pingvin rose sol sten stjerne støvle tiger tog træ ugle vind æble".split(" ");
-const newWord = (): string => `${WORDS[randomInt(WORDS.length)]}${WORDS[randomInt(WORDS.length)]}${randomInt(10, 100)}`;
+const WORDS = { da: "abe bil bjørn blomst bold drage due fisk frø giraf hane haj hest hval is kage kaktus kat krabbe lampe løve måne mus næse orm panda pære pingvin rose sol sten stjerne støvle tiger tog træ ugle vind æble".split(" "), en: "apple bear boat bread cloud cactus cat crab dragon duck fish frog giraffe hill horse island lamp lion moon mouse owl panda pear penguin river rocket rose shark snail star stone sun tiger train tree whale wind".split(" ") };
+const newWord = (lang: "en" | "da"): string => {
+  const w = WORDS[lang], a = randomInt(w.length), b = (a + randomInt(1, w.length)) % w.length;
+  return `${w[a]} ${w[b]} ${randomInt(100, 1000)}`;
+};
 
 function hashWord(word: string): string {
   const salt = randomBytes(16);
@@ -150,8 +153,8 @@ export class People {
   roomsOf(p: PersonRow): RoomRow[] { return p.role === "teacher" ? this.all<RoomRow>("SELECT * FROM rooms WHERE teacher = ? ORDER BY made", p.id) : this.all<RoomRow>("SELECT * FROM rooms WHERE id = ?", p.room); }
   pupils(room: string): PersonRow[] { return this.all<PersonRow>("SELECT id, room, name, role, mail, lang, made, came FROM people WHERE room = ? ORDER BY name COLLATE NOCASE", room); }
   /** A forgotten word is not looked up, because it cannot be. The teacher gets a new one to hand over. */
-  freshWord(person: string): string {
-    const word = newWord();
+  freshWord(person: string, lang: "en" | "da" = "da"): string {
+    const word = newWord(lang);
     this.together(() => { this.run("UPDATE people SET word = ? WHERE id = ?", hashWord(word), person); this.run("DELETE FROM keys WHERE person = ?", person); });
     this.tries.clear();
     return word;

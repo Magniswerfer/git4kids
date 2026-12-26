@@ -48,7 +48,7 @@ export async function serveHub(o: HubOptions): Promise<HubRunning> {
   const cardOf = (id: string): Card => ({ ...card(piles.get(id)), shown: !!people.project(id)?.shown });
   const cardsOf = (ids: string[]): Card[] => ids.flatMap((id) => { try { return [cardOf(id)]; } catch (e) { console.error(id, e); return []; } }).sort((a, b) => b.last - a.last);
 
-  const hello = (p: PersonRow | null, lang: string | null): Hello => ({ place: "hub", who: p?.name ?? "", people: [], lang: p?.lang ?? (lang === "en" ? "en" : "da"), ...(p ? { role: p.role, rooms: people.roomsOf(p).map((r) => ({ id: r.id, name: r.name })) } : {}) });
+  const hello = (p: PersonRow | null, lang: string | null): Hello => ({ place: "hub", who: p?.name ?? "", people: [], lang: p?.lang ?? (lang === "en" ? "en" : "da"), ...(o.invite ? { invite: true } : {}), ...(p ? { role: p.role, rooms: people.roomsOf(p).map((r) => ({ id: r.id, name: r.name })) } : {}) });
 
   function begin(p: PersonRow, records: unknown, blobs: Uint8Array[] = []): Project {
     if (!Array.isArray(records) || !records.length || records.some((r) => typeof r !== "string" || !goodRecord(r))) throw new Oops("Something in there is not made by git4kids");
@@ -82,7 +82,7 @@ export async function serveHub(o: HubOptions): Promise<HubRunning> {
     const shown = cardsOf(people.all<{ id: string }>("SELECT id FROM projects WHERE room = ? AND shown = 1 AND erased = 0", id).map((x) => x.id));
     const out: Room = { id, name: r.name, teacher: people.person(r.teacher)!.name, shown };
     if (p.role !== "teacher") return out;
-    const wrote = (pid: string, name: string): number => story(piles.get(pid), MAIN).reduce((m, e) => (e.t === "page" && e.page.who.split(" & ").includes(name) ? Math.max(m, e.when) : m), 0);
+    const wrote = (pid: string, name: string): number => story(piles.get(pid), MAIN).reduce((m, e) => (e.t === "page" && e.page.kind !== "feedback" && e.page.kind !== "tip" && e.page.who.split(" & ").includes(name) ? Math.max(m, e.when) : m), 0);
     return {
       ...out, code: r.code, open: !!r.open,
       pupils: people.pupils(id).map((k) => { const ids = people.projectsOf(k.id), last = Math.max(0, ...ids.map((x) => wrote(x, k.name))); return { id: k.id, name: k.name, came: k.came, wrote: last || null, projects: cardsOf(ids) }; }),
@@ -101,7 +101,7 @@ export async function serveHub(o: HubOptions): Promise<HubRunning> {
     if (a.do === "door") { people.run("UPDATE rooms SET open = ? WHERE id = ?", a.open ? 1 : 0, id); return room(p, id); }
     if (a.do === "handled") { people.run("UPDATE reports SET done = 1 WHERE id = ? AND room = ?", a.report, id); return room(p, id); }
     if (people.person(a.person)?.room !== id) throw new Oops("There is nothing here", 404);
-    if (a.do === "word") return { word: people.freshWord(a.person) };
+    if (a.do === "word") return { word: people.freshWord(a.person, p.lang) };
     // The person goes; what they made with others stays with the others, and the teacher keeps the rest until it is erased.
     people.together(() => {
       for (const x of people.projectsOf(a.person)) if (people.members(x).length === 1) people.run("INSERT OR IGNORE INTO members VALUES (?, ?)", x, p.id);
