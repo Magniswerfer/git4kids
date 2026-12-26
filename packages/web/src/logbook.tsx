@@ -66,11 +66,11 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
               : <PageLine key={e.page.id} page={e.page} project={id} readOnly={readOnly} />];
           })}
         </ol>
+        {!readOnly && !only && silent >= 6 && <p className="nudge">{t("nudge")}</p>}
         <div ref={end} />
       </div>
       {readOnly && hello.place === "hub" && <SayIt project={id} />}
       {!readOnly && <>
-        {silent >= 6 && <p className="nudge">{t("nudge")}</p>}
         <Composer project={id} lane={lane} chapter={chapter} hand={hand} taken={taken} />
       </>}
       {now && <StepView overview={o} step={now} steps={steps} readOnly={readOnly} onClose={() => setStep(null)} onLane={onLane} />}

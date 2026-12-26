@@ -64,6 +64,12 @@ export class Folder {
     this.recover();
   }
 
+  /** Might somebody still have one of its files open in a program? */
+  get inUse(): boolean { return Date.now() - (this.note.used ?? 0) < 12 * 3600_000; }
+
+  /** Whether this disk would have told us. */
+  get tells(): boolean { return canTell(this.dir); }
+
   /** Did the power go in the middle of a swap? Then put things back where they were. */
   private recover(): void {
     const walk = (dir: string): void => {
@@ -117,6 +123,7 @@ export class Folder {
     // Read again after it was saved: then there is no telling whether it had been read before.
     if (f.mtime !== k.mtime && f.atime >= f.mtime) { if (!k.opened) delete k.atime; return; }
     if (k.opened !== "later") k.opened = f.atime - k.atime > Folder.soon ? "later" : "atOnce";
+    if (k.opened === "later") this.note.used = Math.max(this.note.used ?? 0, f.atime);
   }
 
   /** Takes in what has been saved in the folder. Returns null when there was nothing, or it is not finished yet. */
@@ -170,6 +177,7 @@ export class Folder {
 
   private takeIn(who: string, fresh: Map<string, Uint8Array>, gone: string[]): Pulled | null {
     const { project: p, lane, note } = this;
+    if (fresh.size) note.used = Date.now();
     const out: Pulled = { is: "same", unsure: [] };
     let exact = true;
     // The folder may be behind in one file and up to date in another, so each file is looked at by itself.

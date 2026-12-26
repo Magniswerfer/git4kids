@@ -15,18 +15,27 @@ const links = new Map<string, Link>();
 const linkOf = (home: Home, id: string): string => `${home.data}|${home.settings.hub?.url}|${id}`;
 let trouble: string | null = null;
 export const hubNews = (): string[] => (trouble ? [`hub:${trouble}`] : []);
+/** Set by whoever wants to know that something is different between us and the hub. */
+export const hubEar = { tell: (): void => {} };
+const nowTrouble = (t: string | null): void => { if (t !== trouble) { trouble = t; hubEar.tell(); } };
+const NO_ANSWER = "The hub cannot be reached. Your work goes there when it can.", NOT_KNOWN = "The hub does not know this computer any more. Join again.";
 
 const sharedFile = (home: Home) => path.join(home.data, "shared.json");
 export const shared = (home: Home): string[] => readJsonFile<string[]>(sharedFile(home), []);
 
 async function ask<T>(hub: NonNullable<Settings["hub"]>, method: string, at: string, body?: unknown): Promise<T> {
   const raw = body instanceof Uint8Array;
-  const res = await fetch(`${hub.url}/api/${at}`, {
+  let res: Response;
+  try { res = await fetch(`${hub.url}/api/${at}`, {
     method,
     headers: { authorization: `Bearer ${hub.key}`, "x-git4kids": "1", ...(body === undefined ? {} : { "content-type": raw ? "application/octet-stream" : "application/json" }) },
     ...(body === undefined ? {} : { body: raw ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body) }),
     signal: AbortSignal.timeout(60_000),
-  });
+  }); } catch {
+    if (hub.key) nowTrouble("offline");
+    throw new Oops(NO_ANSWER, 503);
+  }
+  if (res.status === 401 && hub.key) { nowTrouble("key"); throw new Oops(NOT_KNOWN, 401); }
   if (!res.ok) {
     const say = await res.json().then((x) => (x as { oops?: string }).oops, () => undefined);
     throw new Oops(say ?? `The hub answered ${res.status}`, res.status);
@@ -43,16 +52,25 @@ export async function joinHub(home: Home, url: string, code: string, name: strin
   try {
     got = await ask({ url: at.origin, name, key: "" }, "POST", "key", { code, name, word, ...(fresh ? { fresh, lang } : {}) });
   } catch (e) {
-    if (e instanceof Oops) throw e;
+    if (e instanceof Oops && e.status < 500) throw e;
     throw new Oops("There was no answer from that hub");
   }
-  home.set({ hub: { url: at.origin, name: got.name, key: got.key } });
+  home.set({ hub: { url: at.origin, name: got.name, key: got.key, code } });
+  nowTrouble(null);
+}
+
+/** The same kid in the same class, with a new secret word. */
+export async function joinAgain(home: Home, word: string, code = home.settings.hub?.code): Promise<void> {
+  const { hub } = home.settings;
+  if (!hub || !code) throw new Oops("You have not joined a hub yet");
+  await joinHub(home, hub.url, code, hub.name, word);
 }
 
 export function leaveHub(home: Home): void {
   home.set({ hub: null });
   links.clear();
-  trouble = null;
+  there = "";
+  nowTrouble(null);
 }
 
 export async function shareWith(home: Home, p: Project): Promise<void> {
@@ -119,19 +137,31 @@ export async function syncProject(home: Home, p: Project): Promise<number> {
   return news;
 }
 
+/** What is on the hub for us, as far as we know, and when we last asked. */
+let there = "", asked = 0;
+/** Somebody may have asked us in on a project, or the door may be shut. It is enough to look now and then. */
+async function lookThere(home: Home): Promise<void> {
+  if (Date.now() - asked < 15_000) return;
+  asked = Date.now();
+  const now = JSON.stringify(((await onHub(home)) as { id: string; name: string }[]).map((c) => [c.id, c.name]));
+  nowTrouble(null);
+  if (now !== there) { there = now; hubEar.tell(); }
+}
+
 export async function syncAll(shelf: Shelf): Promise<void> {
+  if (shelf.home.settings.hub) await lookThere(shelf.home).catch(() => { asked = 0; });
   for (const id of shared(shelf.home)) {
     const p = shelf.get(id);
     if (!p || !shelf.home.settings.hub) continue;
     try {
       if (await syncProject(shelf.home, p)) shelf.after(id);
-      trouble = null;
+      nowTrouble(null);
     } catch (e) {
       links.delete(linkOf(shelf.home, id));
       // Erased there, or we are not in on it any more. It stays here, as an ordinary project of our own.
       if (e instanceof Oops && (e.status === 410 || e.status === 404)) { writeWhole(sharedFile(shelf.home), JSON.stringify(shared(shelf.home).filter((x) => x !== id))); continue; }
       // No internet, or the hub is asleep. Everything is still kept here, and goes out next time.
-      trouble = e instanceof Oops && e.status === 401 ? "key" : e instanceof Oops && e.status < 500 ? e.message : "offline";
+      nowTrouble(e instanceof Oops && e.status === 401 ? "key" : e instanceof Oops && e.status < 500 ? e.message : "offline");
     }
   }
 }

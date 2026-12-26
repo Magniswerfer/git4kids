@@ -329,12 +329,13 @@ export class State {
   }
 
   /** Was this thing worked on by someone who had not seen it being removed? Then it stays. */
-  saved(del: { by: Change; ids: string[] }): boolean {
+  saved(del: { by: Change; ids: string[] }): boolean { return !!this.savedBy(del); }
+  savedBy(del: { by: Change; ids: string[] }): Change | undefined {
     for (const id of del.ids) {
       const n = this.nodes.get(id);
       if (!n) continue;
-      for (const t of n.touched.values()) if (t.id !== del.by.id && !saw(del.by, t) && !this.order.outdone(t, del.by)) return true;
+      for (const t of n.touched.values()) if (t.id !== del.by.id && !saw(del.by, t) && !this.order.outdone(t, del.by)) return t;
     }
-    return false;
+    return undefined;
   }
 }

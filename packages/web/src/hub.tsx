@@ -77,7 +77,7 @@ function LangHere() {
 export function HubShelf() {
   const hello = useHello();
   if (hello.place === "hub") return <>{hello.rooms?.map((r) => <ClassWall key={r.id} id={r.id} />)}{hello.role === "teacher" && <NewClass />}</>;
-  return hello.hub ? <OnTheHub /> : null;
+  return hello.hub ? <><JoinAgain /><OnTheHub /></> : null;
 }
 
 function ClassWall({ id }: { id: string }) {
@@ -103,6 +103,23 @@ function NewClass() {
         <form id="class" onSubmit={(e) => { e.preventDefault(); press(async () => { const r = await post<{ id: string }>("rooms", { name }); changed("hello"); go(`/class/${r.id}`); }); }}><Field label={t("className")} value={name} onChange={(e) => setName(e.target.value)} maxLength={30} autoFocus /><Trouble error={error} /></form>
       </Dialog>}
     </p>
+  );
+}
+
+const troubleOf = (hello: Hello): string | undefined => hello.warnings?.find((w) => w.startsWith("hub:"))?.slice(4);
+
+/** The teacher has made a new secret word. Until it is written here, nothing goes to the hub or comes from it. */
+function JoinAgain() {
+  const { t } = useT(), hello = useHello(), [word, setWord] = useState(""), [code, setCode] = useState(""), { press, busy, error } = usePress();
+  if (!hello.hub || troubleOf(hello) !== "key") return null;
+  return (
+    <form className="notice again" onSubmit={(e) => { e.preventDefault(); press(async () => { await post("hub", { do: "again", word, ...(hello.hub?.code ? {} : { code }) }); setWord(""); changed("hello"); changed("hub"); changed("p/"); tell(t("hubBack")); }); }}>
+      <p>{t("hubKey", { name: hello.hub.name })}</p>
+      {!hello.hub.code && <Field label={t("classCode")} value={code} onChange={(e) => setCode(e.target.value)} required />}
+      <Field label={t("hubWord")} type="password" value={word} onChange={(e) => setWord(e.target.value)} required />
+      <Button look="main" type="submit" disabled={busy || !word.trim()}>{t("hubAgain")}</Button>
+      <Trouble error={error} />
+    </form>
   );
 }
 
@@ -201,7 +218,7 @@ export function HubPanel({ overview: o, onClose }: { overview: Overview; onClose
   const run = (a: ClubAct, then?: () => void) => press(async () => { await club(id, a); then?.(); });
   return (
     <Dialog title={t("share")} onClose={onClose}>
-      <Trouble error={bad ?? error} />
+      {troubleOf(hello) === "key" ? <JoinAgain /> : <Trouble error={bad ?? error} />}
       {here && c === null && <section><p>{t("onlyUs")}</p><Button look="main" disabled={busy} onClick={() => press(async () => { await post(`p/${id}/share`, {}); changed(`p/${id}`); changed("hub"); })}>{t("hubShare")}</Button></section>}
       {c && <>
         {c.from && c.member && <section>
@@ -238,11 +255,11 @@ export function HubSettings() {
   // The teacher may have given a link with the code in it.
   const field = (k: keyof typeof a) => ({ value: a[k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => { const v = e.target.value, code = k === "url" && /[?&]code=(\w+)/.exec(v)?.[1]; setA({ ...a, [k]: v, ...(code ? { code } : {}) }); } });
   if (hello.place === "hub") return <section><h3>{hello.who}</h3><Button disabled={busy} onClick={() => press(async () => { await post("out", {}); location.href = "/"; })}>{t("signOut")}</Button><Trouble error={error} /></section>;
-  const trouble = hello.warnings?.find((w) => w.startsWith("hub:"))?.slice(4);
+  const trouble = troubleOf(hello);
   return (
     <section>
       <h3>{t("hub")}</h3>
-      {hello.hub ? <><p>{t("onHubAs", { name: hello.hub.name, url: new URL(hello.hub.url).host })}. {t("hubPrivate")}</p>{trouble && <p className="notice">{trouble === "key" ? t("hubKey") : trouble === "offline" ? t("hubOffline") : oops(new Error(trouble))}</p>}<Button disabled={busy} onClick={() => press(async () => { await post("hub", { do: "leave" }); changed("hello"); changed("hub"); })}>{t("hubLeave")}</Button></>
+      {hello.hub ? <><p>{t("onHubAs", { name: hello.hub.name, url: new URL(hello.hub.url).host })}. {t("hubPrivate")}</p>{trouble === "key" ? <JoinAgain /> : trouble && <p className="notice">{trouble === "offline" ? t("hubOffline") : oops(new Error(trouble))}</p>}<Button disabled={busy} onClick={() => press(async () => { await post("hub", { do: "leave" }); changed("hello"); changed("hub"); })}>{t("hubLeave")}</Button></>
         : <><p>{t("hubWhy")}</p><details><summary>{t("hubJoin")}</summary><form onSubmit={(e) => { e.preventDefault(); press(async () => { await post("hub", { do: "join", ...a, fresh }); changed("hello"); changed("hub"); }); }}>
           <div className="pick" role="group"><button type="button" aria-pressed={fresh} onClick={() => setFresh(true)}>{t("newHere")}</button><button type="button" aria-pressed={!fresh} onClick={() => setFresh(false)}>{t("haveOne")}</button></div>
           <Field label={t("hubAddress")} {...field("url")} required /><Field label={t("classCode")} {...field("code")} required /><Field label={t("hubName")} {...field("name")} required />{fresh ? <Field label={t("pickWord")} {...field("word")} minLength={6} hint={t("wordHint")} required /> : <Field label={t("hubWord")} {...field("word")} type="password" required />}

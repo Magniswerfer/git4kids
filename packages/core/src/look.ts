@@ -189,7 +189,7 @@ function decideGone(state: State, raw: Raw): Set<string> {
       const worker = del.ids.map((id) => state.nodes.get(id)).find((n) => n?.toucher && !saw(del.by, n.toucher) && n.toucher.id !== del.by.id)?.toucher;
       const instead = node.kind === "line" ? inItsPlace(state, del, worker) : [];
       if (!instead.length) {
-        if (!asked.has(del.ids)) raw.notes.push({ k: "kept", thing: node.id, with: { by: del.by.id } });
+        if (!asked.has(del.ids)) raw.notes.push({ k: "kept", thing: node.id, with: { by: del.by.id, who: state.savedBy(del)?.who ?? "" } });
         asked.add(del.ids);
         continue;
       }

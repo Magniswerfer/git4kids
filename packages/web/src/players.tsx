@@ -63,15 +63,17 @@ export function ScratchPlayer({ project, lane, name, at, rev, onPhoto, children 
 export interface Said { k: string; t: string; line?: number; file?: string }
 
 /** Shows a page in the closed room, and what it says on the console. */
-export function Room({ page, title, onGo }: { page: string | null; title: string; onGo?: (to: string) => void }) {
+export function Room({ page, title, onGo, onPhoto }: { page: string | null; title: string; onGo?: (to: string) => void; onPhoto?: (b: Blob) => void }) {
   const { t } = useT(), frame = useRef<HTMLIFrameElement>(null), [said, setSaid] = useState<Said[]>([]);
-  const now = useRef(page), go = useRef(onGo);
+  const now = useRef(page), go = useRef(onGo), photo = useRef(onPhoto);
+  photo.current = onPhoto;
   now.current = page;
   go.current = onGo;
   useEffect(() => {
     const on = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
-      const m = e.data as { is: string; say?: Said; to?: string };
+      const m = e.data as { is: string; say?: Said; to?: string; url?: string };
+      if (m.is === "photo" && m.url?.startsWith("data:image/png")) void fetch(m.url).then((r) => r.blob()).then((b) => photo.current?.(b));
       if (m.is === "here") frame.current!.contentWindow!.postMessage({ page: now.current ?? "" }, "*");
       if (m.is === "say" && m.say) setSaid((s) => [...s.slice(-199), m.say!]);
       if (m.is === "go" && m.to) go.current?.(m.to);
@@ -84,6 +86,7 @@ export function Room({ page, title, onGo }: { page: string | null; title: string
   return (
     <div className="room">
       <iframe key={turn} ref={frame} title={title} src="/run.html" sandbox="allow-scripts allow-modals allow-pointer-lock" />
+      {onPhoto && <div className="room-foot"><Button look="quiet" icon="picture" onClick={() => frame.current?.contentWindow?.postMessage({ photo: true }, "*")}>{t("photo")}</Button></div>}
       {said.length > 0 && <pre className="said">{said.map((s, i) => <div key={i} className={s.k}>{s.k !== "error" || !s.line ? s.t : s.file ? t("lineIn", { file: s.file, n: s.line, what: s.t }) : t("lineOnly", { n: s.line, what: s.t })}</div>)}</pre>}
     </div>
   );

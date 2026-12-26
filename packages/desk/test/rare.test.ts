@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { MAIN, ROOT, findIn, laneOf, stepsOf, text, utf8 } from "@git4kids/core";
 import type { Project } from "@git4kids/core";
 import { act, save } from "../src/desk.ts";
+import { sayFacts } from "../src/words.ts";
 import { copyOf, later, make, together } from "./helpers.ts";
 
 const files = (p: Project, lane = MAIN) => Object.fromEntries([...p.filesAt(lane)].map(([n, b]) => [n, text(b)]));
@@ -84,6 +85,24 @@ test("work that is in the project is always in some step of the logbook, also wh
   const [hit] = findIn(p, MAIN, "new"), told = stepsOf(p, MAIN).filter((s) => !s.off).flatMap((s) => s.changes);
   assert.equal(hit.still, true);
   assert.ok(laneOf(hit.change!.split("#")[0]) === MAIN && told.includes(hit.change!));
+});
+
+test("what a friend was working on stays, and the logbook says so", () => {
+  const { p } = make("def fly():\n    up(1)\n    up(2)\n    up(3)\n\nend()\n"), b = copyOf(p, "dev1");
+  write(b, MAIN, "Bo", { "a.py": "def fly():\n    up(1)\n    up(25)\n    up(3)\n\nend()\n" });
+  act(p, "Ada", { do: "file-gone", lane: MAIN, name: "a.py" }, later());
+  together(p, b);
+  for (const q of [p, b]) {
+    assert.match(files(q)["a.py"], /up\(25\)/);
+    const step = stepsOf(q, MAIN).findLast((s) => s.who === "Ada")!;
+    assert.equal(sayFacts(step.facts, "en"), "took away the file a.py, but Bo was working there, so it is still there");
+    assert.equal(sayFacts(step.facts, "da"), "fjernede filen a.py, men Bo var i gang der, så det er der stadig");
+  }
+  // Now she has seen it. Then it is gone, and both steps are true.
+  act(p, "Ada", { do: "file-gone", lane: MAIN, name: "a.py" }, later());
+  const [first, second] = stepsOf(p, MAIN).filter((s) => s.who === "Ada").slice(-2).map((s) => sayFacts(s.facts, "en"));
+  assert.match(first, /still there$/);
+  assert.equal(second, "took away the file a.py");
 });
 
 test("the third file with one name is called 3, not 2 2", () => {

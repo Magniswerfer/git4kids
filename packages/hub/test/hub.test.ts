@@ -8,7 +8,7 @@ import { MAIN, utf8 } from "@git4kids/core";
 import { save } from "@git4kids/desk";
 import type { Card, Club, Entry, Hello, Overview, Room } from "@git4kids/desk/types";
 import { Home } from "../../app/src/home.ts";
-import { fetchFrom, hubNews, joinHub, shareWith, shared, syncAll } from "../../app/src/hub.ts";
+import { clubOf, fetchFrom, hubEar, hubNews, joinAgain, joinHub, shareWith, shared, syncAll } from "../../app/src/hub.ts";
 import { Shelf } from "../../app/src/shelf.ts";
 import { looksPrivate } from "../src/people.ts";
 import { serveHub } from "../src/server.ts";
@@ -32,7 +32,7 @@ class Kid {
   async good<T>(method: string, to: string, body?: unknown): Promise<T> { const r = await this.ask<T>(method, to, body); assert.equal(r.status, 200, `${method} ${to}: ${JSON.stringify(r.data)}`); return r.data; }
 }
 const mette = new Kid(), ada = new Kid(), bo = new Kid(), cem = new Kid(), stranger = new Kid();
-let room = "", code = "", game = "";
+let room = "", code = "", game = "", adas = "fuglekonge";
 
 test("a teacher starts a class and kids come in without an email", async () => {
   const h = await mette.good<Hello>("POST", "new", { mail: "mette@skole.example", name: "Mette", word: "langt og godt ord", room: "5.b", lang: "da" });
@@ -129,10 +129,45 @@ test("two computers at home keep in step through the hub, also after being offli
   for (const s of [a, b, c]) s.close();
 });
 
+test("the hub is shut for a while, a friend asks you in, and the teacher makes a new secret word", async () => {
+  const home = new Home(path.join(root, "Ada3", "data"), path.join(root, "Ada3", "projects")), heard: string[][] = [];
+  home.set({ who: "Ada", lang: "da", downloads: false });
+  await joinHub(home, at, code, "Ada", "fuglekonge");
+  hubEar.tell = () => heard.push(hubNews());
+  const s = new Shelf(home), p = s.create("Ada", "Sky", "code", "red", new Map([["a.py", utf8("one\n")]])), id = p.info.id;
+  await shareWith(home, p);
+  const { hub: known } = home.settings;
+  // Nobody answers at that address.
+  home.set({ hub: { ...known!, url: "http://127.0.0.1:9" } });
+  await assert.rejects(clubOf(home, p, "GET"), /cannot be reached/);
+  await syncAll(s);
+  assert.deepEqual(hubNews(), ["hub:offline"]);
+  home.set({ hub: known });
+  await syncAll(s);
+  assert.deepEqual(hubNews(), []);
+  assert.ok(heard.length >= 2, "the screens hear of it both times");
+
+  const me = hub.people.pupils(room).find((x) => x.name === "Ada")!.id, { word } = await mette.good<{ word: string }>("POST", `room/${room}`, { do: "word", person: me });
+  save(p, MAIN, new Map([["a.py", utf8("one\ntwo\n")]]), "Ada", p.view(MAIN).seen);
+  await syncAll(s);
+  assert.deepEqual(hubNews(), ["hub:key"]);
+  await assert.rejects(clubOf(home, p, "GET"), /Join again/);
+  await assert.rejects(joinAgain(home, "not it"));
+  assert.deepEqual(shared(home), [id], "it is still a project that goes to the hub");
+  await joinAgain(home, word);
+  await syncAll(s);
+  assert.deepEqual(hubNews(), []);
+  adas = word;
+  await ada.good("POST", "in", { code, name: "Ada", word });
+  assert.equal(new TextDecoder().decode(await ada.good<Uint8Array>("GET", `p/${id}/file?name=a.py`)), "one\ntwo\n");
+  hubEar.tell = () => {};
+  s.close();
+});
+
 test("a project erased on the hub stays on the kid's own computer", async () => {
   const home = new Home(path.join(root, "Ada2", "data"), path.join(root, "Ada2", "projects"));
   home.set({ who: "Ada", lang: "da", downloads: false });
-  await joinHub(home, at, code, "Ada", "fuglekonge");
+  await joinHub(home, at, code, "Ada", adas);
   const s = new Shelf(home), p = s.create("Ada", "Mit", "code", "red", new Map([["a.py", utf8("mine\n")]])), id = p.info.id;
   await shareWith(home, p);
   assert.deepEqual(shared(home), [id]);

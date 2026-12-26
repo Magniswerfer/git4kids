@@ -13,7 +13,7 @@ export interface Settings {
   second: string | null;
   /** Fetch Scratch projects by itself each time the browser saves one in Downloads. */
   downloads: boolean;
-  hub: { url: string; name: string; key: string } | null;
+  hub: { url: string; name: string; key: string; code?: string } | null;
   /** Projects that are put away: still here, but not on the shelf. */
   away: string[];
 }
@@ -35,6 +35,8 @@ export interface FolderNote {
   /** The versions of a file that a program may still have open: the last one that was saved here, and what we have put there since. */
   had: Record<string, Seen[]>;
   files: Record<string, FileNote>;
+  /** When somebody last had one of the files open, as far as we can tell. */
+  used?: number;
   /** It was taken away, because the idea is finished. But a program that still has a file open may save it there again. */
   over?: true;
 }

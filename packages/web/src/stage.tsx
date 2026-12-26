@@ -35,7 +35,7 @@ export function Stage({ overview: o, readOnly, onState, onPhoto, onFiles }: Prop
 function OneFile({ file: f, ...rest }: Props & { file: FileInfo }) {
   const { overview: o, readOnly, onState } = rest, { t } = useT();
   if (f.name.toLowerCase().endsWith(".sb3") && f.kind === "scratch") return <ScratchStage file={f} {...rest} />;
-  if (f.name.endsWith(".blocks")) return <BlocksStage file={f} overview={o} readOnly={readOnly} onState={onState} />;
+  if (f.name.endsWith(".blocks")) return <BlocksStage file={f} overview={o} readOnly={readOnly} onState={onState} onPhoto={rest.onPhoto} />;
   if (/\.(png|jpe?g|gif|svg|webp)$/i.test(f.name) && f.kind !== "text") return <div className="just-a-picture"><img src={`/api/${fileAt(o.info.id, o.lane.id, f.name, o.moment)}`} alt={f.name} /></div>;
   if (f.kind === "text" || f.kind === "json" || f.kind === "xml") return <CodeStage file={f} overview={o} readOnly={readOnly} onState={onState} />;
   return <p className="quiet">{t("notText")} <Button onClick={() => download(`/api/${fileAt(o.info.id, o.lane.id, f.name)}&download`)}>{t("getFile")}</Button></p>;
@@ -43,8 +43,9 @@ function OneFile({ file: f, ...rest }: Props & { file: FileInfo }) {
 
 function ScratchStage({ overview: o, file: f, readOnly, onPhoto, onFiles }: Props & { file: FileInfo }) {
   const { t } = useT(), hello = useHello(), id = o.info.id, lane = o.lane.id, { press, error } = usePress();
-  const { data: where } = useData<{ dir: string | null; trouble: string | null }>(hello.place === "here" ? `p/${id}/where?lane=${lane}` : null);
-  const others = o.last && !o.last.who.split(" & ").some((w) => hello.who.split(" & ").includes(w)) ? o.last.who : null;
+  const { data: where } = useData<{ dir: string | null; trouble: string | null; used: boolean }>(hello.place === "here" ? `p/${id}/where?lane=${lane}` : null);
+  // Only somebody who has the file open in Scratch has to open it again.
+  const others = (hello.place === "hub" || where?.used) && o.last && !o.last.who.split(" & ").some((w) => hello.who.split(" & ").includes(w)) ? o.last.who : null;
   const photo = onPhoto && ((url: string) => void fetch(url).then((r) => r.blob()).then(onPhoto));
   return (
     <>
@@ -105,7 +106,7 @@ function CodeStage({ overview: o, file: f, readOnly, onState }: { overview: Over
   );
 }
 
-function BlocksStage({ overview: o, file: f, readOnly, onState }: { overview: Overview; file: FileInfo; readOnly: boolean; onState: (s: Keeping) => void }) {
+function BlocksStage({ overview: o, file: f, readOnly, onState, onPhoto }: { overview: Overview; file: FileInfo; readOnly: boolean; onState: (s: Keeping) => void; onPhoto?: (b: Blob) => void }) {
   const { t, lang } = useT(), [text, setText] = useState(""), [page, setPage] = useState<string | null>(null), { press, error } = usePress();
   const [ran, setRan] = useState("");
   const run = () => press(async () => { const m = await import("./blocks.tsx"); setPage(null); setRan(text); await new Promise((r) => setTimeout(r)); setPage(m.blocksPage(text, lang)); });
@@ -115,7 +116,7 @@ function BlocksStage({ overview: o, file: f, readOnly, onState }: { overview: Ov
       <Trouble error={error} />
       <div className={`split ${page !== null ? "two" : ""}`}>
         <Suspense fallback={null}><BlocksEditor project={o.info.id} lane={o.lane.id} name={f.name} readOnly={readOnly} onState={onState} onText={setText} /></Suspense>
-        {page !== null && <Room page={page} title={f.name} />}
+        {page !== null && <Room page={page} title={f.name} onPhoto={onPhoto} />}
       </div>
     </>
   );

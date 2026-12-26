@@ -6,7 +6,7 @@ import { same } from "./look.ts";
 import type { Node } from "./state.ts";
 import type { Page, Project, Star } from "./project.ts";
 import { MAIN, laneOf, momentAfter } from "./project.ts";
-import type { Change, Did, Json, Seen } from "./types.ts";
+import type { Change, Did, Json, Op, Seen } from "./types.ts";
 import { ROOT } from "./types.ts";
 
 export type Fact =
@@ -17,6 +17,8 @@ export type Fact =
   | { k: "value"; in: string; from: string; to: string; of?: string }
   | { k: "blocks"; in: string; added: number; removed: number; moved: number; back?: boolean }
   | { k: "lines"; in: string; added: number; removed: number; changed: number; text?: string; back?: boolean }
+  /** Somebody took it away while `who` was working on it. So it is still there. */
+  | { k: "stayed"; who: string; of: Fact }
   | { k: "did"; did: Did };
 export type What = "file" | "sprite" | "costume" | "backdrop" | "sound" | "variable" | "list" | "message" | "script" | "block" | "function" | "comment";
 
@@ -151,13 +153,26 @@ export function stepsOf(p: Project, lane: string): Step[] {
       step: { ...step, id: live[0].id, start: live[0].when, end: Math.max(...live.map((c) => c.when)) },
     }));
   });
+  // What was taken away while somebody else was working on it, and so is still there.
+  const stayed = new Map<string, { ids: Set<string>; who: string }>();
+  for (const { k, thing, with: x } of p.shown(lane).notes) if (k === "kept" && x) {
+    const by = String(x.by), who = String(x.who), had = stayed.get(by) ?? { ids: new Set(), who };
+    for (const op of p.change(by)?.ops ?? []) if (op.o === "del" && op.ids.includes(thing)) op.ids.forEach((id) => had.ids.add(id));
+    stayed.set(by, had);
+  }
+  const wasOff: WasOff = (a, b) => { const w = wordOn.get(a.id); return !!w && saw(b, w); };
+  const tell = (changes: Change[]): Fact[] => {
+    if (!changes.some((c) => stayed.has(c.id))) return factsOf(state, changes, all, wasOff);
+    const only = (c: Change, still: boolean): Change => ({ ...c, ...(still ? { did: undefined } : {}), ops: c.ops.flatMap((op): Op[] => (op.o !== "del" ? (still ? [] : [op]) : [{ ...op, ids: op.ids.filter((id) => !!stayed.get(c.id)?.ids.has(id) === still) }])) });
+    return [...factsOf(state, changes.map((c) => only(c, false)), all, wasOff), ...changes.flatMap((c) => (stayed.has(c.id) ? factsOf(state, [only(c, true)], all, wasOff).map((of): Fact => ({ k: "stayed", who: stayed.get(c.id)!.who === c.who ? "" : stayed.get(c.id)!.who, of })) : []))];
+  };
   for (const { step: s, live, mine } of apiece) {
     s.changes = mine.map((c) => c.id);
     const off = live.filter((c) => wordOn.has(c.id));
     s.off = off.length === 0 ? null : off.length === live.length ? "all" : "some";
     const by = off.length ? wordOn.get(off.at(-1)!.id)!.who : undefined;
     if (by) s.offBy = by;
-    s.facts = factsOf(state, mine, all, (a, b) => { const w = wordOn.get(a.id); return !!w && saw(b, w); });
+    s.facts = tell(mine);
     s.after = momentAfter(mine[mine.length - 1]);
     for (const c of mine) s.after = joined(s.after, momentAfter(c));
     s.before = { ...s.after };

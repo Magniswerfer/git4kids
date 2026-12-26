@@ -60,6 +60,7 @@ export function sayFact(f: Fact, lang: Lang): string {
         : [f.added && (f.back ? `got ${n(f.added, "line", "lines")} back` : `wrote ${n(f.added, "line", "lines")}`), f.removed && `deleted ${n(f.removed, "line", "lines")}`, f.changed && `changed ${n(f.changed, "line", "lines")}`];
       return `${list(p.filter(Boolean) as string[], da ? "og" : "and")}${inside(f.in)}`;
     }
+    case "stayed": return `${sayFact(f.of, lang)}, ${da ? `men ${f.who || "nogen"} var i gang der, så det er der stadig` : `but ${f.who || "somebody"} was working there, so it is still there`}`;
     case "did": {
       const d = f.did;
       switch (d.k) {
@@ -97,7 +98,7 @@ export function sayFacts(facts: Fact[], lang: Lang, most = 3): string {
       const which = rest ? `${names.join(", ")} ${and} ${rest} ${da ? "mere" : "more"}` : list(names, and);
       const back = f.k === "new" && f.back;
       said.push({ words: `${back ? (da ? "fik" : "got the") : f.k === "new" ? (da ? "lavede" : "made the") : da ? "fjernede" : "took away the"} ${MANY[lang][f.what]} ${which}${back ? (da ? " tilbage" : " back") : ""}`, at: f.in });
-    } else if (f.k === "did" || f.k === "renamed") said.push({ words: sayFact(f, lang) });
+    } else if (f.k === "did" || f.k === "renamed" || f.k === "stayed") said.push({ words: sayFact(f, lang) });
     else {
       const words = sayFact({ ...f, in: "" }, lang), last = said.at(-1), value = f.k === "value";
       said.push({ words: value && last?.value && last.at === f.in ? words.slice(words.indexOf(" ") + 1) : words, at: f.in, value });

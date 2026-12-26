@@ -79,15 +79,21 @@ const theme = Blockly.Theme.defineTheme("g4k", { name: "g4k", base: Blockly.Them
 /** The drawing machine: a pen with a direction, on a sheet of paper. */
 const MACHINE = `
 const cv=document.querySelector("canvas"),g=cv.getContext("2d"),out=document.querySelector("p");
-const fit=()=>{const old=document.createElement("canvas");old.width=cv.width;old.height=cv.height;old.getContext("2d").drawImage(cv,0,0);const r=devicePixelRatio||1,w=innerWidth,h=innerHeight;cv.width=w*r;cv.height=h*r;g.setTransform(1,0,0,1,0,0);g.drawImage(old,(cv.width-old.width)/2,(cv.height-old.height)/2);const k=r*Math.min(w/480,h/360);g.setTransform(k,0,0,k,w*r/2,h*r/2);g.lineCap="round";g.lineJoin="round"};
+const all=[];let big=1;
+const ink=m=>{if(m.r===undefined){g.strokeStyle=m.c;g.lineWidth=m.w;g.beginPath();g.moveTo(m.x,m.y);g.lineTo(m.X,m.Y);g.stroke()}else{g.fillStyle=m.c;g.beginPath();g.arc(m.x,m.y,m.r,0,7);g.fill()}};
+const fit=()=>{const r=devicePixelRatio||1,w=innerWidth,h=innerHeight;cv.width=w*r;cv.height=h*r;const k=r*Math.min(w/480,h/360)/big;g.setTransform(k,0,0,k,w*r/2,h*r/2);g.lineCap="round";g.lineJoin="round";all.forEach(ink)};
 fit();addEventListener("resize",fit);
+const mark=m=>{all.push(m);if(all.length>60000)all.splice(0,20000);
+const k=Math.min(innerWidth/480,innerHeight/360),e=(m.r??m.w/2)+6,need=big=>Math.max(Math.abs(m.x),Math.abs(m.X??0))+e>innerWidth/k/2*big||Math.max(Math.abs(m.y),Math.abs(m.Y??0))+e>innerHeight/k/2*big;
+if(big<24&&need(big)){while(big<24&&need(big))big*=1.25;fit()}else ink(m)};
+addEventListener("message",e=>{if(!e.data||!e.data.photo)return;const c=document.createElement("canvas"),h=c.getContext("2d");c.width=cv.width;c.height=cv.height;h.fillStyle="#fff";h.fillRect(0,0,c.width,c.height);h.drawImage(cv,0,0);if(out.textContent){const r=devicePixelRatio||1;h.fillStyle="#1d2340";h.font=22*r+"px sans-serif";h.textAlign="center";h.fillText(out.textContent,c.width/2,32*r)}parent.postMessage({is:"photo",url:c.toDataURL("image/png")},"*")});
 const s={x:0,y:0,d:-90,down:true,c:"#1d2340",w:5};let n=0;
 const soon=()=>new Promise(r=>requestAnimationFrame(r));
 const beat=async()=>{if(++n%SPEED===0)await soon()};
 const g4k={
-async forward(k){k=Number(k)||0;const a=s.d*Math.PI/180,x=s.x+Math.cos(a)*k,y=s.y+Math.sin(a)*k;if(s.down){g.strokeStyle=s.c;g.lineWidth=s.w;g.beginPath();g.moveTo(s.x,s.y);g.lineTo(x,y);g.stroke()}s.x=x;s.y=y;await beat()},
+async forward(k){k=Number(k)||0;const a=s.d*Math.PI/180,x=s.x+Math.cos(a)*k,y=s.y+Math.sin(a)*k;if(s.down)mark({c:s.c,w:s.w,x:s.x,y:s.y,X:x,Y:y});s.x=x;s.y=y;await beat()},
 async turn(k){s.d+=Number(k)||0;await beat()},pen(d){s.down=d},color(c){s.c=c==="any"?"hsl("+Math.random()*360+" 75% 48%)":c},width(w){s.w=Math.max(0.5,Number(w)||1)},
-async dot(w){g.fillStyle=s.c;g.beginPath();g.arc(s.x,s.y,Math.max(0,Number(w)||0)/2,0,7);g.fill();await beat()},
+async dot(w){mark({c:s.c,x:s.x,y:s.y,r:Math.max(0,Number(w)||0)/2});await beat()},
 home(){s.x=0;s.y=0;s.d=-90},say(t){out.textContent=String(t)},wait(k){return new Promise(r=>setTimeout(r,Math.max(0,Number(k)||0)*1000))}};
 `;
 
@@ -98,10 +104,10 @@ export function blocksPage(text: string, lang: Lang = "en"): string {
   let code = "";
   try {
     Blockly.serialization.workspaces.load(parse(text), ws, { recordUndo: false });
+    js.addReservedWords("g4k");
     js.init(ws);
     // Every loop lets the page breathe, so a program that never ends can still be stopped.
     js.INFINITE_LOOP_TRAP = "await g4k.turn(0);\n";
-    js.addReservedWords("g4k,cv,out");
     for (const b of ws.getTopBlocks(true)) {
       if (/^procedures_def/.test(b.type)) { js.blockToCode(b); continue; }
       if (b.type === "g4k_start") code += js.blockToCode(b) as string;

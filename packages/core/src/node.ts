@@ -38,36 +38,64 @@ const realDisk: Disk = {
 
 class PileFile {
   readonly file: string;
-  private fd: number;
+  private fd: number | null = null;
+  private ino = 0;
   private disk: Disk;
+  /** Not held open between times, so that a stick can always be taken out. */
+  private rests: boolean;
   private read = 0;
   lines: string[] = [];
   places = new Map<string, Place>();
   /** Bytes that could not be read. They are left where they are. */
   damaged = 0;
 
-  constructor(file: string, disk: Disk) {
+  constructor(file: string, disk: Disk, rests = false) {
     this.file = file;
     this.disk = disk;
+    this.rests = rests;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const fresh = !fs.existsSync(file);
     this.fd = disk.open(file);
-    if (fresh || fs.fstatSync(this.fd).size === 0) {
-      this.writeAll(HEAD);
-      const dir = fs.openSync(path.dirname(file), "r");
-      try { fs.fsyncSync(dir); } catch { /* some systems cannot, and do not need to */ } finally { fs.closeSync(dir); }
-    }
-    this.refresh();
+    try {
+      this.ino = fs.fstatSync(this.fd).ino;
+      if (fresh || fs.fstatSync(this.fd).size === 0) {
+        this.writeAll(HEAD);
+        const dir = fs.openSync(path.dirname(file), "r");
+        try { fs.fsyncSync(dir); } catch { /* some systems cannot, and do not need to */ } finally { fs.closeSync(dir); }
+      }
+      this.refresh();
+    } catch (e) { this.close(); throw e; }
+  }
+
+  /** The file, open. If there is another one in its place by now, this is not the way to write in it. */
+  private get at(): number {
+    if (this.fd !== null) return this.fd;
+    if (!this.isThere()) throw new Error("It is not there any more");
+    return (this.fd = this.disk.open(this.file));
+  }
+
+  /** Is it still where it was, and the same one? */
+  isThere(): boolean {
+    try { const s = fs.statSync(this.file); return s.ino === this.ino && s.size >= this.read; } catch { return false; }
+  }
+
+  private use<T>(fn: () => T): T {
+    try { return fn(); } finally { if (this.rests) this.close(); }
   }
 
   /** Reads whatever has been added since last time, by us or by another program. */
   refresh(): string[] {
-    const size = fs.fstatSync(this.fd).size;
+    if (this.rests && this.fd === null && fs.statSync(this.file).size <= this.read) return [];
+    return this.use(() => this.readOn());
+  }
+
+  private readOn(): string[] {
+    const fd = this.at, size = fs.fstatSync(fd).size;
     if (size <= this.read) return [];
     const buf = Buffer.alloc(size - this.read);
     let got = 0;
     while (got < buf.length) {
-      const n = fs.readSync(this.fd, buf, got, buf.length - got, this.read + got);
+      const n = fs.readSync(fd, buf, got, buf.length - got, this.read + got);
       if (!n) break;
       got += n;
     }
@@ -121,15 +149,17 @@ class PileFile {
   }
 
   append(entries: Buffer[]): void {
-    this.writeAll(Buffer.concat(entries));
-    this.disk.sync(this.fd);
-    this.refresh();
+    this.use(() => {
+      this.writeAll(Buffer.concat(entries));
+      this.disk.sync(this.at);
+      this.readOn();
+    });
   }
 
   private writeAll(data: Uint8Array): void {
     let at = 0;
     while (at < data.length) {
-      const n = this.disk.write(this.fd, data.subarray(at));
+      const n = this.disk.write(this.at, data.subarray(at));
       if (n <= 0) throw new Error("The disk did not take it");
       at += n;
     }
@@ -139,13 +169,13 @@ class PileFile {
     const p = this.places.get(hash);
     if (!p) return undefined;
     const buf = Buffer.alloc(p.length);
-    let got = 0;
-    while (got < p.length) {
-      const n = fs.readSync(this.fd, buf, got, p.length - got, p.at + got);
-      if (!n) return undefined;
-      got += n;
-    }
     try {
+      const got = this.use(() => {
+        let n = 0;
+        for (let more = 1; more && n < p.length; n += more) more = fs.readSync(this.at, buf, n, p.length - n, p.at + n);
+        return n;
+      });
+      if (got < p.length) return undefined;
       const body = new Uint8Array(p.squeezed ? inflateRawSync(buf) : buf);
       return hashOf(body) === hash ? body : undefined;
     } catch {
@@ -154,16 +184,23 @@ class PileFile {
   }
 
   close(): void {
-    fs.closeSync(this.fd);
+    const fd = this.fd;
+    this.fd = null;
+    if (fd !== null) try { fs.closeSync(fd); } catch { /* it was taken out */ }
   }
 }
 
 /**
- * A pile kept in one file, and in a second one somewhere else if you like. Whatever
- * either of them is missing is filled in from the other when they are opened.
+ * A pile kept in one file, and in a second one somewhere else if you like. The second place
+ * may come and go. Whatever either of them is missing is filled in from the other.
  */
 export class FileStore implements Store {
   private files: PileFile[];
+  private disk: Disk;
+  /** One of them did not take something. */
+  private behind = false;
+  /** Read in the second one when it came back, and not passed on yet. */
+  private unread: string[] = [];
   private seen = new Set<string>();
   private all: string[] = [];
   /** Things a grown-up may want to know, such as a second copy that could not be written. */
@@ -172,13 +209,32 @@ export class FileStore implements Store {
 
   constructor(file: string, second?: string, disk: Disk = realDisk) {
     this.file = file;
+    this.disk = disk;
     this.files = [new PileFile(file, disk)];
-    if (second) {
-      try { this.files.push(new PileFile(second, disk)); } catch (e) { this.warnings.push(`The second copy could not be opened: ${(e as Error).message}`); }
-    }
-    for (const f of this.files) this.learn(f.lines);
-    this.heal();
+    this.learn(this.files[0].lines);
+    if (second) this.tend(second);
+    this.unread = [];
   }
+
+  /** Looks after the second copy: finds it again when it has been away, and catches up. True when it has everything. */
+  tend(second: string): boolean {
+    try {
+      let f: PileFile | undefined = this.files[1];
+      if (f && (f.file !== second || !f.isThere())) { f.close(); this.files.length = 1; f = undefined; }
+      if (!f) { this.files.push((f = new PileFile(second, this.disk, true))); this.unread.push(...this.learn(f.lines)); this.behind = true; }
+      else this.unread.push(...this.learn(f.refresh()));
+      if (this.behind) { this.behind = false; this.heal(); }
+    } catch (e) {
+      this.warn(`The second copy could not be opened: ${(e as Error).message}`);
+      return false;
+    }
+    return !this.behind;
+  }
+
+  /** No second copy any more. What is in it stays there. */
+  alone(): void { this.files.splice(1).forEach((f) => f.close()); }
+
+  private warn(what: string): void { if (!this.warnings.includes(what)) this.warnings.push(what); }
 
   private learn(lines: string[]): string[] {
     const news: string[] = [];
@@ -199,7 +255,7 @@ export class FileStore implements Store {
       const has = new Set(f.lines);
       const missing = this.all.filter((l) => !has.has(l)).map((l) => PileFile.pack(RECORD, utf8(l)));
       for (const h of blobs) if (!f.places.has(h)) { const b = this.blob(h); if (b) missing.unshift(PileFile.pack(BLOB, b)); }
-      if (missing.length) try { f.append(missing); } catch (e) { this.warnings.push(`A copy could not be filled in: ${(e as Error).message}`); }
+      if (missing.length) try { f.append(missing); } catch (e) { this.behind = true; this.warn(`A copy could not be filled in: ${(e as Error).message}`); }
     }
   }
 
@@ -217,7 +273,8 @@ export class FileStore implements Store {
         safe = true;
       } catch (e) {
         trouble = e;
-        this.warnings.push(`${f.file}: ${(e as Error).message}`);
+        this.behind = true;
+        this.warn(`${f.file}: ${(e as Error).message}`);
       }
     }
     // Only say it is kept when at least one disk has said so.
@@ -227,7 +284,7 @@ export class FileStore implements Store {
 
   /** Picks up what another program added to the same file. */
   refresh(): string[] {
-    return this.files.flatMap((f) => this.learn(f.refresh()));
+    return [...this.unread.splice(0), ...this.learn(this.files[0].refresh())];
   }
 
   records(): string[] { return this.all; }

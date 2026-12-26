@@ -88,6 +88,7 @@ export function listen(): void {
   source.onmessage = (e) => {
     const n = JSON.parse(e.data as string) as News;
     listeners.forEach((f) => f(n));
+    if (n.what === "hello") { changed("hello"); changed("hub"); if (!n.project) return; }
     // Several things often change in the same breath; look once.
     if (!due.has(n.project)) due.set(n.project, window.setTimeout(() => { due.delete(n.project); changed(`p/${n.project}`); changed("cards"); changed("room/"); }, 120));
   };

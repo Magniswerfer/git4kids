@@ -90,7 +90,8 @@ export interface Hello {
   folder?: string;
   second?: string | null;
   downloads?: boolean;
-  hub?: { url: string; name: string } | null;
+  /** `code`: the class code is remembered, so a new secret word is all it takes to join again. */
+  hub?: { url: string; name: string; code?: boolean } | null;
   warnings?: string[];
   /** Only on a hub. */
   role?: "pupil" | "teacher";

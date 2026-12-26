@@ -4,8 +4,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, test } from "node:test";
-import { MAIN } from "@git4kids/core";
-import type { Project } from "@git4kids/core";
+import { MAIN, Project } from "@git4kids/core";
+import { FileStore } from "@git4kids/core/node";
 import { act } from "@git4kids/desk";
 import { starter } from "@git4kids/desk/starters";
 import { openSb3 } from "@git4kids/core/scratch";
@@ -300,13 +300,47 @@ test("Thonny has had it open since long ago, while a lot was written on the page
   assert.doesNotMatch(got, /early/, "and what was switched off stays off");
 });
 
+test("a project gets a new name, and its folder follows when nobody is using it", () => {
+  const { shelf, home } = computer(), { id, p } = make(shelf, { "a.py": "one\n" });
+  const where = (s = shelf, lane = MAIN) => path.basename(s.folderOf(id, lane)!.dir), rename = (name: string) => { act(p, "Ada", { do: "info", info: { name } }); shelf.after(id); };
+  const lane = act(p, "Ada", { do: "try", lane: MAIN, name: "Fly" }).lane!;
+  shelf.after(id);
+  make(shelf, { "b.py": "b\n" }); // called Game too
+  rename("Crab");
+  assert.equal(where(), "Crab");
+  assert.equal(where(shelf, lane), "Crab - Fly");
+  assert.deepEqual(fs.readdirSync(home.projects).sort(), ["Crab", "Crab - Fly", "Game 2"]);
+  rename("Game 2");
+  assert.equal(where(), "Game 2 2", "a name that is taken gets a number");
+  rename("Crab");
+
+  // Somebody saves in it, so the file is open in a program. The folder has to stay where it is.
+  fs.writeFileSync(path.join(shelf.folderOf(id, MAIN)!.dir, "a.py"), "one\ntwo\n");
+  shelf.takeIn(id, true);
+  rename("Lobster");
+  assert.equal(where(), "Crab");
+  assert.equal(where(shelf, lane), "Lobster - Fly");
+  shelf.close();
+  // Some days later.
+  const notes = home.folders();
+  notes[id][MAIN].used = Date.now() - 48 * 3600_000;
+  home.keepFolders(notes);
+  const again = new Shelf(home);
+  assert.equal(where(again), "Lobster");
+  assert.equal(fs.readFileSync(path.join(home.projects, "Lobster", "a.py"), "utf8"), "one\ntwo\n");
+  again.takeIn(id, true);
+  fs.writeFileSync(path.join(home.projects, "Lobster", "a.py"), "one\ntwo\nthree\n");
+  again.takeIn(id, true);
+  assert.equal(say(again.get(id)!, "a.py"), "one\ntwo\nthree\n");
+});
+
 test("the disk dies: everything comes back from the second copy", () => {
   const { shelf, home, dir } = computer();
   const usb = path.join(dir, "usb");
   fs.mkdirSync(usb);
   const { id, p } = make(shelf, { "a.py": "one\n" });
   home.set({ second: usb });
-  shelf.open();
+  shelf.tend();
   shelf.get(id)!.save(MAIN, new Map([["a.py", enc.encode("one\ntwo\n")]]), { who: "Ada", base: shelf.get(id)!.view(MAIN).seen });
   shelf.close();
   fs.rmSync(home.piles, { recursive: true });
@@ -315,6 +349,62 @@ test("the disk dies: everything comes back from the second copy", () => {
   const back = new Shelf(fresh);
   assert.equal(say(back.get(id)!, "a.py"), "one\ntwo\n");
   void p;
+});
+
+test("the stick with the second copy is taken out and put back in while git4kids is running", () => {
+  const { shelf, home, dir } = computer(), usb = path.join(dir, "usb"), out = path.join(dir, "in a pocket");
+  const was = Shelf.every;
+  Shelf.every = 0;
+  try {
+    fs.mkdirSync(usb);
+    const { id, p } = make(shelf, { "a.py": "one\n" });
+    home.set({ second: usb });
+    const news: string[] = [];
+    shelf.tell = (n) => news.push(n.what);
+    const second = () => { const s = new FileStore(path.join(usb, "git4kids backup", `${id}.g4k`)), q = Project.open(s, "x"), got = say(q, "a.py"); s.close(); return got; };
+    const save = (t: string) => { p.save(MAIN, new Map([["a.py", enc.encode(t)]]), { who: "Ada", base: p.view(MAIN).seen }); shelf.tick(); };
+    save("one\ntwo\n");
+    assert.equal(second(), "one\ntwo\n", "chosen while it runs, so everything is there at once");
+    save("one\ntwo\nthree\n");
+    assert.equal(second(), "one\ntwo\nthree\n");
+
+    fs.renameSync(usb, out);
+    save("one\ntwo\nthree\nfour\n");
+    assert.ok(shelf.warnings.has("second"));
+    assert.ok(news.includes("hello"), "the screens hear of it");
+    assert.ok(!fs.existsSync(usb), "no folder is made where the stick should be");
+    const made = shelf.create("Ada", "While it was out", "code", "", new Map([["b.py", enc.encode("b\n")]])).info.id;
+
+    // It has been in another computer meanwhile, and somebody worked there.
+    const s = new FileStore(path.join(out, "git4kids backup", `${id}.g4k`)), q = Project.open(s, "other");
+    q.save(MAIN, new Map([["a.py", enc.encode("zero\none\ntwo\nthree\n")]]), { who: "Bo", base: q.view(MAIN).seen });
+    s.close();
+    fs.renameSync(out, usb);
+    shelf.tick();
+    assert.ok(!shelf.warnings.has("second"));
+    assert.equal(say(p, "a.py"), "zero\none\ntwo\nthree\nfour\n");
+    assert.equal(second(), "zero\none\ntwo\nthree\nfour\n", "it has caught up");
+    assert.ok(fs.existsSync(path.join(usb, "git4kids backup", `${made}.g4k`)));
+
+    // Somebody empties the stick.
+    fs.rmSync(path.join(usb, "git4kids backup"), { recursive: true });
+    save("zero\n");
+    assert.equal(second(), "zero\n");
+    // A cloud folder makes an extra file when two computers wrote in it at once.
+    const r = new FileStore(path.join(dir, "r.g4k"));
+    r.add(p.store.records(), p.store.blobs().map((h) => p.store.blob(h)!));
+    const z = Project.open(r, "third");
+    z.save(MAIN, new Map([["a.py", enc.encode("zero\nfrom the other one\n")]]), { who: "Ida", base: z.view(MAIN).seen });
+    r.close();
+    fs.copyFileSync(path.join(dir, "r.g4k"), path.join(usb, "git4kids backup", `${id}-DESKTOP.g4k`));
+    shelf.tick();
+    assert.equal(say(p, "a.py"), "zero\nfrom the other one\n");
+    assert.equal(shelf.projects.size, 2);
+    home.set({ second: null });
+    shelf.tend();
+    save("only here\n");
+    assert.equal(second(), "zero\nfrom the other one\n");
+  } finally { Shelf.every = was; }
 });
 
 test("a project carried to a friend on a USB stick and back again", () => {

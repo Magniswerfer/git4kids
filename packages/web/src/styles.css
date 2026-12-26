@@ -112,6 +112,7 @@ button.cover:hover { transform: translateY(-9px); }
 .how-code { font-size: 15px; color: var(--soft); }
 .room { display: flex; flex-direction: column; border: 2px solid var(--ink); border-radius: 6px; overflow: hidden; background: #fff; }
 .room iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
+.room-foot { display: flex; justify-content: flex-end; border-top: 1px solid var(--rule); }
 .said { max-height: 34%; overflow: auto; margin: 0; padding: 7px 10px; background: var(--ink); color: #fff; font: 13.500px/1.5 var(--code); white-space: pre-wrap; }
 .said .error { color: #ffb3aa; } .said .warn { color: #ffe08a; }
 .player { width: 100%; max-width: 640px; margin: 0 auto; display: grid; gap: 8px; }
@@ -153,7 +154,7 @@ button.cover:hover { transform: translateY(-9px); }
 .entry img, .entry video { max-width: 100%; max-height: 300px; border-radius: 4px; background: #fff; border: 1px solid var(--rule); } .entry audio, .composer audio { width: 100%; max-width: 340px; height: 40px; }
 .entry footer { display: flex; align-items: center; gap: 7px; font-size: 14.500px; color: var(--soft); } .entry footer .button { min-height: 28px; min-width: 28px; padding: 3px; color: var(--soft); } .entry footer .button svg { width: 16px; } .entry footer time { margin-right: auto; }
 .entry textarea { width: 100%; }
-.nudge { padding: 8px 16px; background: #e8f0f8; font-size: 15.500px; }
+.nudge { margin: 12px 0 4px 84px; padding: 9px 13px; border-radius: 3px; background: #e8f0f8; font-size: 15.500px; }
 .composer { display: grid; gap: 6px; padding: 10px 14px; border-top: 2px solid var(--rule); background: #fff; border-radius: 0 0 5px 0; max-height: 62%; overflow-y: auto; }
 textarea, input:not([type="checkbox"], [type="radio"]) { width: 100%; padding: 9px 12px; border: 2px solid #8493a8; border-radius: 7px; background: #fff; resize: none; min-height: 45px; }
 textarea:focus, input:not([type="checkbox"], [type="radio"]):focus { border-color: var(--pen); outline: 2px solid var(--pen); outline-offset: 0; }

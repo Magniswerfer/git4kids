@@ -1,6 +1,7 @@
 // The program that runs on a kid's own computer. It only answers this computer, and it
 // needs neither an account nor the internet.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ import { chaptersFor, starter } from "@git4kids/desk/starters";
 import type { Hello } from "@git4kids/desk/types";
 import { Shelf, colorFor } from "./shelf.ts";
 import type { News } from "./shelf.ts";
-import { clubOf, fetchFrom, hubNews, joinHub, leaveHub, onHub, shareWith, shared, syncAll } from "./hub.ts";
+import { clubOf, fetchFrom, hubEar, hubNews, joinAgain, joinHub, leaveHub, onHub, shareWith, shared, syncAll } from "./hub.ts";
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 const KINDS = ["scratch", "blocks", "web", "code"];
@@ -26,12 +27,13 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
   const { home } = shelf;
   const listeners = new Set<http.ServerResponse>();
   shelf.tell = (n: News) => { for (const l of listeners) l.write(`data: ${JSON.stringify(n)}\n\n`); };
+  hubEar.tell = () => shelf.tell({ project: "", what: "hello" });
   let mine = 0;
 
   const hello = (): Hello => ({
     place: "here", who: home.settings.who, people: home.settings.people, lang: home.settings.lang,
     folder: home.projects, second: home.settings.second, downloads: home.settings.downloads,
-    hub: home.settings.hub ? { url: home.settings.hub.url, name: home.settings.hub.name } : null,
+    hub: home.settings.hub ? { url: home.settings.hub.url, name: home.settings.hub.name, code: !!home.settings.hub.code } : null,
     warnings: [...shelf.warnings, ...hubNews()],
   });
 
@@ -52,6 +54,7 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
       case "POST hello": {
         const a = readJson<Partial<Hello>>(body);
         const was = home.settings.second;
+        if (a.second && !existsSync(path.resolve(a.second))) throw new Oops("There is no such folder");
         const name = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 40);
         home.set({
           ...(a.who !== undefined ? { who: name(a.who), people: [...new Set([...(a.people ?? home.settings.people), name(a.who)])].map(name).filter((x) => x && !x.includes(" & ")).slice(0, 40) } : a.people ? { people: a.people.map(name).filter(Boolean) } : {}),
@@ -60,10 +63,10 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
           ...(a.downloads !== undefined ? { downloads: !!a.downloads } : {}),
         });
         if (home.settings.second !== was) {
-          shelf.open();
+          shelf.tend();
           if (home.settings.second && shelf.warnings.has("second")) {
             home.set({ second: was });
-            shelf.open();
+            shelf.tend();
             throw new Oops("Nothing could be written in that place");
           }
         }
@@ -107,8 +110,9 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
         return json({ id: shelf.adopt(who, dir).info.id });
       }
       case "POST hub": {
-        const a = readJson<{ do: "join"; url: string; code: string; name: string; word: string; fresh?: boolean } | { do: "leave" } | { do: "fetch"; id: string }>(body);
+        const a = readJson<{ do: "join"; url: string; code: string; name: string; word: string; fresh?: boolean } | { do: "again"; word: string; code?: string } | { do: "leave" } | { do: "fetch"; id: string }>(body);
         if (a.do === "join") await joinHub(home, a.url, a.code, a.name, a.word, a.fresh, home.settings.lang);
+        else if (a.do === "again") { await joinAgain(home, a.word, a.code); await syncAll(shelf); }
         else if (a.do === "fetch") await fetchFrom(shelf, a.id);
         else leaveHub(home);
         return json(hello());
@@ -126,7 +130,7 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
         if (method === "POST" && parts[2] === "look") { shelf.takeIn(p.info.id, true); return json({ ok: true }); }
         if (method === "GET" && parts[2] === "where") {
           const f = shelf.folderOf(parts[1], url.searchParams.get("lane") ?? MAIN);
-          return json({ dir: f?.dir ?? null, trouble: f?.trouble ?? null });
+          return json({ dir: f?.dir ?? null, trouble: f?.trouble ?? null, used: f?.inUse ?? false });
         }
         if (parts[2] === "club") return json(await clubOf(home, p, method, method === "GET" ? undefined : readJson(body)));
         if (method === "POST" && parts[2] === "share") { await shareWith(home, p); return json({ ok: true }); }

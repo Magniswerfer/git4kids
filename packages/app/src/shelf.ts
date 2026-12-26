@@ -11,14 +11,24 @@ import type { Card, Found } from "@git4kids/desk/types";
 import { Folder } from "./folder.ts";
 import type { Home } from "./home.ts";
 
-export interface News { project: string; what: "changed" | "folder" | "downloads" | "found" | "new" | "less" | "in" | "awake"; lane?: string; text?: string; change?: string }
+export interface News { project: string; what: "changed" | "folder" | "downloads" | "found" | "new" | "less" | "in" | "awake" | "hello"; lane?: string; text?: string; change?: string }
 
 type Hit = { project: Project; lane: string; name: string; sure: boolean };
 
 const newId = (): string => randomBytes(8).toString("hex");
 
+const plainName = (p: Project, lane: { id: string; name: string }): string => safeName(lane.id === MAIN ? p.info.name : `${p.info.name} - ${lane.name}`).replace(/\//g, "-");
+/** The project that a pile is of. */
+function idIn(records: string[]): string | null {
+  const line = records.find((r) => r.startsWith('{"t":"info"')), id = line && String((JSON.parse(line) as { info: Info }).info.id);
+  return id && /^[\w-]{1,64}$/.test(id) ? id : null;
+}
+const pilesIn = (d: string): string[] => { try { return fs.readdirSync(d).filter((f) => f.endsWith(".g4k")); } catch { return []; } };
+
 export class Shelf {
   readonly home: Home;
+  /** How often the second place is looked after, in milliseconds. */
+  static every = 5000;
   projects = new Map<string, Project>();
   folders = new Map<string, Map<string, Folder>>();
   warnings = new Set<string>();
@@ -45,21 +55,52 @@ export class Shelf {
     for (const p of this.projects.values()) (p.store as FileStore).close();
     this.projects.clear();
     this.warnings.clear();
-    const here = (d: string) => { try { return fs.readdirSync(d).filter((f) => f.endsWith(".g4k")); } catch { return []; } };
-    let second = this.second;
-    if (second) {
-      try { fs.mkdirSync(second, { recursive: true }); } catch { this.warnings.add("second"); second = null; }
+    for (const f of pilesIn(this.home.piles)) {
+      try { this.shelve(this.store(f.slice(0, -4))); } catch (e) { this.warnings.add(`pile:${f}: ${(e as Error).message}`); }
     }
-    for (const f of new Set([...here(this.home.piles), ...(second ? here(second) : [])])) {
-      try { this.shelve(this.store(f.slice(0, -4), second)); } catch (e) { this.warnings.add(`pile:${f}: ${(e as Error).message}`); }
-    }
-    this.openFolders();
+    this.tend();
+    this.openFolders(true);
   }
 
-  private store(id: string, second = this.second): FileStore {
-    const s = new FileStore(path.join(this.home.piles, `${id}.g4k`), second ? path.join(second, `${id}.g4k`) : undefined);
-    if (s.warnings.length) this.warnings.add("second");
-    return s;
+  /** The folder for the second copies, if it can be reached. The place it is in is never made: a stick that is not there is not there. */
+  private reach(): string | null {
+    const { second } = this;
+    try { if (second && fs.statSync(path.dirname(second)).isDirectory()) { fs.mkdirSync(second, { recursive: true }); return second; } } catch { /* not there now */ }
+    return null;
+  }
+
+  private tended = 0;
+  /** The second place may be a stick that comes and goes. When it is there, both places get whatever they lack. */
+  tend(): void {
+    this.tended = Date.now();
+    const place = this.reach();
+    let ok = !!place || !this.second;
+    if (!this.second) for (const p of this.projects.values()) (p.store as FileStore).alone();
+    if (place) {
+      for (const f of pilesIn(place)) if (!this.projects.has(f.slice(0, -4))) try { this.fromSecond(path.join(place, f)); } catch { /* not a pile, or not a whole one yet */ }
+      for (const [id, p] of this.projects) if (!(p.store as FileStore).tend(path.join(place, `${id}.g4k`))) ok = false;
+    }
+    if (ok !== this.warnings.has("second")) return;
+    if (ok) this.warnings.delete("second"); else this.warnings.add("second");
+    this.tell({ project: "", what: "hello" });
+  }
+
+  private tried = new Map<string, string>();
+  /** A pile that is only in the second place: made on another computer, or here before this one broke down. */
+  private fromSecond(at: string): void {
+    const s = fs.statSync(at), mark = `${s.size}:${s.mtimeMs}`, id = path.basename(at).slice(0, -4);
+    if (this.tried.get(at) === mark) return;
+    this.tried.set(at, mark);
+    const bytes = new Uint8Array(fs.readFileSync(at)), known = this.projects.size;
+    if (idIn(openPile(bytes).records) === id) this.shelve(this.store(id));
+    // Cloud folders make an extra file when two computers wrote at once, with something added to its name.
+    else this.take(bytes);
+    if (this.projects.size > known) this.tell({ project: id, what: "new" });
+  }
+
+  private store(id: string): FileStore {
+    const second = this.reach();
+    return new FileStore(path.join(this.home.piles, `${id}.g4k`), second ? path.join(second, `${id}.g4k`) : undefined);
   }
 
   private shelve(store: FileStore): Project {
@@ -85,9 +126,8 @@ export class Shelf {
   /** Somebody's pile, from a USB stick or an email. Put together with ours if we have it already. */
   take(bytes: Uint8Array): { project: Project; news: number } {
     const got = openPile(bytes), blobs = got.blobs, records = got.records.filter(goodRecord);
-    const line = records.find((r) => r.startsWith('{"t":"info"'));
-    const id = line && String((JSON.parse(line) as { info: Info }).info.id);
-    if (!id || !/^[\w-]{1,64}$/.test(id)) throw new Error("This is not a git4kids project");
+    const id = idIn(records);
+    if (!id) throw new Error("This is not a git4kids project");
     const have = this.projects.get(id);
     if (have) {
       const news = have.absorb(records, blobs);
@@ -121,7 +161,7 @@ export class Shelf {
   // ---------------------------------------------------------------- folders
 
   /** Gives every project, and every try-out that is still going, a folder of its own. */
-  private openFolders(): void {
+  private openFolders(starting = false): void {
     const notes = this.home.folders();
     const taken = new Set([...Object.values(notes).flatMap((n) => Object.values(n).map((x) => x.dir)), ...[...this.folders.values()].flatMap((m) => [...m.values()].map((f) => f.dir))].map((d) => d.toLowerCase()));
     let fresh = false;
@@ -133,7 +173,7 @@ export class Shelf {
         let note = notes[id]?.[lane.id] ?? mine.get(lane.id)?.note;
         if (!note) {
           if (this.isAway(id) || (lane.id !== MAIN && lane.is !== "open")) continue;
-          const plain = safeName(lane.id === MAIN ? p.info.name : `${p.info.name} - ${lane.name}`).replace(/\//g, "-");
+          const plain = plainName(p, lane);
           let dir = path.join(this.home.projects, plain);
           for (let n = 2; taken.has(dir.toLowerCase()) || fs.existsSync(dir); n++) dir = path.join(this.home.projects, `${plain} ${n}`);
           note = { dir, at: null, shape: null, had: {}, files: {} };
@@ -142,8 +182,32 @@ export class Shelf {
         taken.add(note.dir.toLowerCase());
         mine.set(lane.id, new Folder(p, lane.id, note));
       }
+      if (this.nameAgain(p, mine, taken, starting)) fresh = true;
     }
     if (fresh) this.keepNotes();
+  }
+
+  /**
+   * A project that has got a new name gets a folder with that name. But not while a program may have one of
+   * the files open, since it would no longer find it. Then it waits until nobody has used the folder for a while.
+   */
+  private nameAgain(p: Project, mine: Map<string, Folder>, taken: Set<string>, starting: boolean): boolean {
+    let did = false;
+    for (const [lane, f] of mine) {
+      const l = p.lanes.get(lane), dir = path.resolve(f.dir), home = path.resolve(this.home.projects), was = path.basename(dir);
+      if (!l || f.note.over || path.dirname(dir) !== home) continue;
+      const plain = plainName(p, l), rest = was.toLowerCase().startsWith(plain.toLowerCase()) ? was.slice(plain.length) : null;
+      if (was.startsWith(plain) && /^( \d+)?$/.test(rest ?? "?")) continue;
+      if (!fs.existsSync(dir) || f.inUse || !(starting || f.tells)) continue;
+      // A disk that sees no difference between "game" and "Game" says that the new one is there already.
+      let to = path.join(home, plain);
+      if (to.toLowerCase() !== dir.toLowerCase()) for (let n = 2; taken.has(to.toLowerCase()) || fs.existsSync(to); n++) to = path.join(home, `${plain} ${n}`);
+      try { fs.renameSync(dir, to); } catch { continue; }
+      taken.add(to.toLowerCase());
+      mine.set(lane, new Folder(p, lane, { ...f.note, dir: to }));
+      did = true;
+    }
+    return did;
   }
 
   /** The folder of a project or an idea, unless it has been taken away. */
@@ -203,6 +267,7 @@ export class Shelf {
 
   /** Looks at everything once. Called about every second, for as long as the program runs. */
   tick(): void {
+    if (this.second && Date.now() - this.tended > Shelf.every) this.tend();
     for (const [id, p] of this.projects) {
       try {
         const news = p.refresh();
