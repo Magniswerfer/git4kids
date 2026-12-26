@@ -8,6 +8,8 @@ export interface Store {
   blob(hash: string): Uint8Array | undefined;
   hasBlob(hash: string): boolean;
   blobs(): string[];
+  /** Picks up what another program added in the meantime, and says what was new. */
+  refresh?(): string[];
 }
 
 import { hashOf } from "./bytes.ts";

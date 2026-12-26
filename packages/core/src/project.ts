@@ -120,6 +120,7 @@ export class Project {
   /** Every change in the order this program heard of it. */
   private heard: Change[] = [];
   private laneRev = 0;
+  private forked = new Map<string, Change[]>();
   /** Problems found while reading (a damaged record, say). Shown, never hidden. */
   problems: string[] = [];
 
@@ -157,10 +158,7 @@ export class Project {
     }
     this.known.add(key);
     if (r.t === "change") {
-      let s = this.streams.get(r.c.stream);
-      if (!s) this.streams.set(r.c.stream, (s = []));
-      s[r.c.n - 1] = r.c;
-      this.heard.push(r.c);
+      this.place(r.c);
       this.top = Math.max(this.top, r.c.at);
       return true;
     }
@@ -174,6 +172,55 @@ export class Project {
     else if (r.t === "star") this.stars.set(r.star.id, r.star);
     else this.info = r.info;
     return true;
+  }
+
+  private place(c: Change): void {
+    const s = this.streams.get(c.stream) ?? [];
+    if (this.forked.has(c.stream) || s[c.n - 1] || (c.n > 1 && s[c.n - 2] && c.prev && c.prev !== printOf(s[c.n - 2]))) return this.untangle(c);
+    s[c.n - 1] = c;
+    this.streams.set(c.stream, s);
+    this.heard.push(c);
+  }
+
+  /**
+   * Two different changes with the same name. It takes a copied hard disk or a restored backup to
+   * get here: two computers that both believe they are the same one. All of it is kept. The strand
+   * that comes last in an agreed order, the same on every computer, gets a name of its own.
+   */
+  private untangle(c: Change): void {
+    const all = this.forked.get(c.stream) ?? [...(this.streams.get(c.stream) ?? [])].filter(Boolean);
+    all.push(c);
+    this.forked.set(c.stream, all);
+    for (const s of [...this.streams.keys()]) if (s === c.stream || s.startsWith(`${c.stream}.x`)) this.streams.delete(s);
+    const prints = new Map(all.map((x) => [x, printOf(x)]));
+    const lay = (first: Change | undefined, from: number, name: string): void => {
+      const out: Change[] = [];
+      this.streams.set(name, out);
+      for (let now = first, n = from; now; n++) {
+        out.push(name === c.stream ? now : renamed(now, c.stream, name, from));
+        used.add(now);
+        const print = prints.get(now)!;
+        const next = all.filter((x) => !used.has(x) && x.n === n + 1 && x.prev === print).sort((a, b) => (prints.get(a)! < prints.get(b)! ? -1 : 1));
+        now = next[0];
+        for (const x of next.slice(1)) aside.push(x);
+      }
+    };
+    const used = new Set<Change>(), aside: Change[] = [];
+    const starts = all.filter((x) => x.n === 1).sort((a, b) => (prints.get(a)! < prints.get(b)! ? -1 : 1));
+    lay(starts[0], 1, c.stream);
+    aside.push(...starts.slice(1));
+    for (let x = aside.shift(); x; x = aside.shift()) lay(x, x.n, `${c.stream}.x${prints.get(x)}`);
+    // Whatever does not hang together with anything yet stands on its own until the rest arrives.
+    for (const x of all) if (!used.has(x)) lay(x, x.n, `${c.stream}.x${prints.get(x)}`);
+    this.heard = [...this.streams.values()].flat();
+    this.cache.clear();
+  }
+
+  /** Takes in what another program has written to the same pile since we last looked. */
+  refresh(): number {
+    let n = 0;
+    for (const line of this.store.refresh?.() ?? []) if (this.learn(line)) n++;
+    return n;
   }
 
   private keep(r: Rec, blobs: Uint8Array[] = []): void {
@@ -193,6 +240,7 @@ export class Project {
 
   /** Puts another copy's records together with ours. Cannot clash, cannot fail, order does not matter. */
   absorb(records: string[], blobs: Uint8Array[] = []): number {
+    this.refresh();
     const fresh = records.filter((l) => !this.known.has(hashOf(l).slice(0, 24)));
     if (!fresh.length && !blobs.length) return 0;
     this.store.add(fresh, blobs);
@@ -423,7 +471,8 @@ export class Project {
     let stream = mine;
     for (let k = 1; (seen[stream] ?? 0) < (this.streams.get(stream)?.length ?? 0); k++) stream = `${mine}.${k}`;
     const n = (this.streams.get(stream)?.length ?? 0) + 1;
-    return { id: `${stream}#${n}`, stream, n, at: this.top + 1, when, who, seen: { ...seen }, ops };
+    const last = this.streams.get(stream)?.at(-1);
+    return { id: `${stream}#${n}`, stream, n, at: this.top + 1, when, who, seen: { ...seen }, ...(last ? { prev: printOf(last) } : {}), ops };
   }
 
   /** Writes steps straight into a lane: how choices are answered. */
@@ -703,6 +752,22 @@ export class Project {
     }
     return undefined;
   }
+}
+
+const prints = new WeakMap<Change, string>();
+function printOf(c: Change): string {
+  let p = prints.get(c);
+  if (!p) prints.set(c, (p = hashOf(JSON.stringify(c)).slice(0, 10)));
+  return p;
+}
+
+/** The same change, in a strand with another name that begins at number `from`. */
+function renamed(c: Change, was: string, name: string, from: number): Change {
+  const safe = JSON.stringify(was).slice(1, -1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const swapped = JSON.parse(JSON.stringify(c).replace(new RegExp(`${safe}#(\\d+)`, "g"), (all, n: string) => (Number(n) >= from ? `${name}#${Number(n) - from + 1}` : all))) as Change;
+  const seen: Seen = { ...c.seen };
+  if ((seen[was] ?? 0) >= from) { seen[name] = seen[was] - from + 1; if (from > 1) seen[was] = from - 1; else delete seen[was]; }
+  return { ...swapped, stream: name, n: c.n - from + 1, seen };
 }
 
 function switchedOff(changes: Change[]): Set<string> {

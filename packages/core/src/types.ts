@@ -55,6 +55,8 @@ export interface Change {
   when: number;
   who: string;
   seen: Seen;
+  /** A fingerprint of the change before it in the same stream. */
+  prev?: string;
   ops: Op[];
   /** Made by saving files, so whoever made it had everything on show in front of them. */
   file?: true;

@@ -9,7 +9,7 @@ import { MAIN, Project } from "../src/index.ts";
 import { FileStore } from "../src/node.ts";
 import type { Disk } from "../src/node.ts";
 import { dice } from "../src/kit.ts";
-import { files, read, tick } from "./helpers.ts";
+import { copyTo, files, read, start, tick, together } from "./helpers.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "g4k-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -142,4 +142,17 @@ test("the pile file is only ever added to", () => {
   p.goBack(MAIN, "Ada", {}); same();
   const page = p.addPage({ kind: "note", who: "Ada", lane: MAIN, text: "hi" }); same();
   p.addPage({ ...page, removed: true }); same();
+});
+
+test("two computers that believe they are the same one still lose nothing", () => {
+  const a = start({ "a.py": "one\n" });
+  // A hard disk copied to a new computer: same device name, and both keep working.
+  const b = copyTo(a, a.device);
+  a.save(MAIN, files({ "a.py": "one\nfrom ada\n" }), { who: "Ada", when: tick() });
+  a.save(MAIN, files({ "a.py": "one\nfrom ada\nmore ada\n" }), { who: "Ada", when: tick() });
+  b.save(MAIN, files({ "a.py": "from bo\none\n" }), { who: "Bo", when: tick() });
+  b.save(MAIN, files({ "a.py": "from bo\nmore bo\none\n" }), { who: "Bo", when: tick() });
+  together(a, b);
+  assert.equal(read(a, "a.py"), read(b, "a.py"));
+  for (const l of ["one", "from ada", "more ada", "from bo", "more bo"]) assert.ok(read(a, "a.py").split("\n").includes(l), l);
 });
