@@ -76,7 +76,15 @@ export const within = (a: Seen, b: Seen): boolean => Object.keys(a).every((k) =>
 /** What someone has in front of them once this change is made. */
 export const momentAfter = (c: Change): Seen => mergeSeen({ ...c.seen }, { [c.stream]: c.n });
 
-export interface View { changes: Change[]; off: Set<string>; seen: Seen }
+export interface View {
+  changes: Change[];
+  off: Set<string>;
+  seen: Seen;
+  /** Lanes this one is built on, itself included. */
+  lanes: Set<string>;
+  /** A joined try-out mentions work that has not arrived here yet. */
+  short: boolean;
+}
 
 export type SaveResult =
   /** Kept. */
@@ -95,7 +103,7 @@ export interface SaveOptions {
   when?: number;
 }
 
-interface Cached { view: View; state: State; shown: Shown }
+interface Cached { view: View; state: State; shown: Shown; upto: number; laneRev: number }
 
 export class Project {
   readonly store: Store;
@@ -109,6 +117,9 @@ export class Project {
   private known = new Set<string>();
   private top = 0;
   private cache = new Map<string, Cached>();
+  /** Every change in the order this program heard of it. */
+  private heard: Change[] = [];
+  private laneRev = 0;
   /** Problems found while reading (a damaged record, say). Shown, never hidden. */
   problems: string[] = [];
 
@@ -149,6 +160,7 @@ export class Project {
       let s = this.streams.get(r.c.stream);
       if (!s) this.streams.set(r.c.stream, (s = []));
       s[r.c.n - 1] = r.c;
+      this.heard.push(r.c);
       this.top = Math.max(this.top, r.c.at);
       return true;
     }
@@ -157,7 +169,7 @@ export class Project {
     const old = this.newest.get(slot);
     if (old && (old.at > r.at || (old.at === r.at && old.by >= r.by))) return true;
     this.newest.set(slot, { at: r.at, by: r.by });
-    if (r.t === "lane") this.lanes.set(r.lane.id, r.lane);
+    if (r.t === "lane") { this.lanes.set(r.lane.id, r.lane); this.laneRev++; }
     else if (r.t === "page") this.pages.set(r.page.id, r.page);
     else if (r.t === "star") this.stars.set(r.star.id, r.star);
     else this.info = r.info;
@@ -266,6 +278,11 @@ export class Project {
 
   /** Everything that counts in a lane right now, or (with `cap`) at an earlier moment. */
   view(laneId: string, cap?: Seen): View {
+    return cap ? this.workOut(laneId, cap) : this.current(laneId).view;
+  }
+
+  private workOut(laneId: string, cap?: Seen): View {
+    let short = false;
     const seen: Seen = {};
     const lanesIn = new Set<string>();
     for (let l: string | undefined = laneId, hops = 0; l && hops < 50; hops++) {
@@ -294,6 +311,7 @@ export class Project {
               if (op.o !== "join" || off.has(c.id)) continue;
               for (const j in op.with) {
                 const n = Math.min(op.with[j], lengthOf(j));
+                if (n < op.with[j]) short = true;
                 if (n > (total[j] ?? 0)) { total[j] = n; grew = true; }
               }
             }
@@ -304,10 +322,10 @@ export class Project {
       const nowOff = switchedOff(changes);
       const settled = nowOff.size === off.size && [...nowOff].every((x) => off.has(x));
       off = nowOff;
-      if (settled) return { changes, off, seen: total };
+      if (settled) return { changes, off, seen: total, lanes: lanesIn, short };
     }
     const changes = this.gather(seen);
-    return { changes, off, seen };
+    return { changes, off, seen, lanes: lanesIn, short };
   }
 
   private gather(seen: Seen): Change[] {
@@ -331,25 +349,42 @@ export class Project {
   }
 
   private current(laneId: string): Cached {
-    const view = this.view(laneId);
     const old = this.cache.get(laneId);
-    if (old && sameSeen(old.view.seen, view.seen)) return old;
-    let state: State | null = null;
-    if (old) {
-      // Usually it is just a few new changes at the end: no need to play it all again.
-      const had = new Set(old.view.changes.map((c) => c.id));
-      const fresh = view.changes.filter((c) => !had.has(c.id));
-      const last = old.state.last;
-      const plain = fresh.length === view.changes.length - old.view.changes.length && fresh.every((c) => (!last || inOrder(last, c) < 0) && c.ops.every((o) => o.o !== "off" && o.o !== "on" && o.o !== "join"));
-      if (plain) {
-        state = old.state;
-        for (const c of fresh) state.apply(c);
+    if (old && old.laneRev === this.laneRev) {
+      if (old.upto === this.heard.length) return old;
+      const next = this.carryOn(old);
+      if (next) {
+        const now: Cached = { view: next.view, state: old.state, shown: next.fresh ? tidy(old.state) : old.shown, upto: this.heard.length, laneRev: this.laneRev };
+        this.cache.set(laneId, now);
+        return now;
       }
     }
-    state ??= State.play(view.changes, view.off);
-    const now: Cached = { view, state, shown: tidy(state) };
+    const view = this.workOut(laneId);
+    const state = State.play(view.changes, view.off);
+    const now: Cached = { view, state, shown: tidy(state), upto: this.heard.length, laneRev: this.laneRev };
     this.cache.set(laneId, now);
     return now;
+  }
+
+  /** Usually it is just a few new changes at the end: no need to play years of work again. */
+  private carryOn(old: Cached): { view: View; fresh: number } | null {
+    const seen = { ...old.view.seen };
+    const fresh: Change[] = [];
+    let last = old.view.changes.at(-1);
+    for (let i = old.upto; i < this.heard.length; i++) {
+      const c = this.heard[i];
+      if (!old.view.lanes.has(laneOf(c.stream))) {
+        if (old.view.short) return null;
+        continue;
+      }
+      if (c.n !== (seen[c.stream] ?? 0) + 1 || (last && inOrder(last, c) >= 0) || c.ops.some((o) => o.o === "off" || o.o === "on" || o.o === "join")) return null;
+      seen[c.stream] = c.n;
+      fresh.push(c);
+      last = c;
+    }
+    if (!fresh.length) return { view: old.view, fresh: 0 };
+    for (const c of fresh) old.state.apply(c);
+    return { view: { ...old.view, changes: old.view.changes.concat(fresh), seen }, fresh: fresh.length };
   }
 
   filesOf(shown: Shown): Files {
@@ -410,9 +445,12 @@ export class Project {
       base = found.moment;
     }
     // A base from another lane, or from a computer that is ahead of us, is cut down to what we know.
-    const from = this.view(laneId, base);
-    const atHead = sameSeen(from.seen, now);
-    const shown = atHead ? this.current(laneId).shown : this.shownFrom(from);
+    const head = sameSeen(base, now) ? this.current(laneId) : null;
+    const from = head ? head.view : this.view(laneId, base);
+    const atHead = !!head || sameSeen(from.seen, now);
+    // The work is tried out on the real thing: if it cannot be written down, that copy is thrown away.
+    const trial = head ? head.state : State.play(from.changes, from.off);
+    const shown = head ? head.shown : tidy(trial);
     const c: Change = { ...this.draft(laneId, opts.who, [], from.seen, opts.when ?? Date.now()), file: true };
     const blobs: Uint8Array[] = [];
     let k = 0;
@@ -422,7 +460,6 @@ export class Project {
 
     if (!diffThings(shown.things, next).length) return { is: "same", moment: from.seen };
     // Working on top of a tidied project makes the tidying real. Open choices stay open.
-    const trial = State.play(from.changes, from.off);
     const ops = diffThings(untidied(trial, shown), next);
     for (const id of next.get(ROOT)!.kids.files ?? []) {
       const f = next.get(id)!, was = shown.things.get(id);
@@ -433,6 +470,7 @@ export class Project {
     c.ops = ops;
 
     // Prove it before promising it: play it back and check it says exactly what they made.
+    if (head) this.cache.delete(laneId);
     trial.apply(c);
     let check = tidy(trial);
     for (let round = 0; round < 4 && diffThings(check.things, next).length; round++) {
@@ -457,7 +495,9 @@ export class Project {
       check = tidy(trial);
       this.problems.push(`${name} was kept whole, because it could not be taken apart safely. ${why}`);
     }
+    const upto = this.heard.length;
     this.keep({ t: "change", c }, blobs);
+    if (head) this.cache.set(laneId, { view: { ...from, changes: from.changes.concat(c), seen: { ...from.seen, [c.stream]: c.n } }, state: trial, shown: check, upto: upto + 1, laneRev: this.laneRev });
     return { is: "saved", change: c, moment: momentAfter(c), woven: !atHead };
   }
 

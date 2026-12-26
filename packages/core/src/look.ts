@@ -53,10 +53,11 @@ const choiceId = (thing: string, key: string, by: Change[]): string =>
  */
 function renamesOf(state: State): Rename[] {
   const out: Rename[] = [];
-  for (const r of state.renames) {
-    for (const old of state.renames) {
+  const crossed = state.renames.filter((r) => r.crossed);
+  for (const r of crossed) {
+    for (const old of crossed) {
       if (old === r) break;
-      if (old.file === r.file && old.from === r.from && old.to !== r.to && apart(old.by, r.by)) out.push({ by: r.by, file: r.file, from: old.to, to: r.to });
+      if (old.file === r.file && old.from === r.from && old.to !== r.to && apart(old.by, r.by)) out.push({ by: r.by, file: r.file, from: old.to, to: r.to, crossed: true });
     }
     out.push(r);
   }

@@ -44,7 +44,9 @@ export const isLoose = (key: string): boolean => key.charCodeAt(0) === 126;
 
 export class State {
   nodes = new Map<string, Node>();
-  renames: { by: Change; file: string; from: string; to: string }[] = [];
+  /** `crossed`: someone was working without having seen the new name yet, so it may still need passing on. */
+  renames: { by: Change; file: string; from: string; to: string; crossed: boolean }[] = [];
+  private reach: Seen = {};
   off: Set<string>;
   last: Change | null = null;
   private saves: Change[] = [];
@@ -67,6 +69,7 @@ export class State {
 
   apply(c: Change): void {
     const ghost = this.off.has(c.id);
+    for (const r of this.renames) if (!r.crossed && !saw(c, r.by) && c.id !== r.by.id) r.crossed = true;
     for (const op of c.ops) {
       if (op.o === "add") this.add(op, c, ghost);
       else if (ghost) continue;
@@ -74,8 +77,9 @@ export class State {
       else if (op.o === "move") this.move(op.id, op.at, c);
       else if (op.o === "del") for (const id of op.ids) this.nodes.get(id)?.dels.push({ by: c, ids: op.ids });
       else if (op.o === "back") for (const id of op.ids) this.back(id, c);
-      else if (op.o === "rename") this.renames.push({ by: c, file: op.file, from: op.from, to: op.to });
+      else if (op.o === "rename") this.renames.push({ by: c, file: op.file, from: op.from, to: op.to, crossed: Object.keys(this.reach).some((s) => this.reach[s] > (c.seen[s] ?? 0) && !(s === c.stream && this.reach[s] === c.n)) });
     }
+    if ((this.reach[c.stream] ?? 0) < c.n) this.reach[c.stream] = c.n;
     if (c.file && !ghost) { this.saves.push(c); this.met.clear(); }
     this.last = c;
   }
