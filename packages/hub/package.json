@@ -1,1 +1,12 @@
-{ "name": "@git4kids/hub", "version": "0.1.0", "type": "module", "license": "MIT", "exports": { ".": "./src/server.ts" }, "dependencies": { "@git4kids/core": "0.1.0" } }
+{
+  "name": "@git4kids/hub",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./src/server.ts"
+  },
+  "dependencies": {
+    "@git4kids/core": "0.1.0"
+  }
+}

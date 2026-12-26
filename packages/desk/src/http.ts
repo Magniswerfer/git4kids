@@ -3,7 +3,7 @@ import type { Files, Project, Seen } from "@git4kids/core";
 import { MAIN, findIn, formatKind, likeness, makersOf } from "@git4kids/core";
 import { packPile } from "@git4kids/core/node";
 import { toGit, zipped } from "@git4kids/core/togit";
-import { Oops, act, choices, overview, parts, safeName, save, story } from "./desk.ts";
+import { Oops, act, choices, filesOf, overview, parts, safeName, save, story } from "./desk.ts";
 import type { Act } from "./types.ts";
 import type { Lang } from "./words.ts";
 import { sayFacts, upper } from "./words.ts";
@@ -60,13 +60,14 @@ export function answer(p: Project, who: string, ask: Ask, can: { write: boolean 
   const what = `${method} ${path[0] ?? ""}`;
   switch (what) {
     case "GET ": return json(overview(p, lane, who));
+    case "GET files": return json(filesOf(p.shownAt(lane, readSeen(q.get("at")) ?? p.view(lane).seen)));
     case "GET story": return json(story(p, lane));
     case "GET file": {
       const name = need("name"), b = p.filesAt(lane, readSeen(q.get("at"))).get(name);
       if (!b) throw new Oops("That file is not there", 404);
       return bytes(b, typeOf(name), q.has("download") ? { name } : {});
     }
-    case "PUT file": return json(save(p, lane, new Map([[safeName(need("name")), ask.body]]), who, readSeen(q.get("base"))));
+    case "PUT file": return json(save(p, lane, new Map([[safeName(need("name")), ask.body]]), who, readSeen(q.get("base")), Date.now(), q.has("again")));
     case "PUT drop": {
       const name = whichFile(p, lane, safeName(need("name")), ask.body);
       return json({ ...save(p, lane, new Map([[name, ask.body]]), who, undefined), name });

@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Scratch</title>
+    <style>html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; } #stage { width: 100%; height: 100%; }</style>
+    <script src="/vendor/scaffolding.js"></script>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script>
+      // Plays a Scratch project in a room of its own. It is told what to do by the page around it.
+      var player = null;
+      function tell(m, t) { parent.postMessage(m, "*", t || []); }
+      addEventListener("message", function (e) {
+        if (e.source !== parent) return;
+        var m = e.data || {};
+        if (m.do === "load") load(m.bytes);
+        else if (!player) return;
+        else if (m.do === "start") player.greenFlag();
+        else if (m.do === "stop") player.stopAll();
+        else if (m.do === "photo") player.renderer.requestSnapshot(function (url) { tell({ is: "photo", url: url }); });
+      });
+      function load(bytes) {
+        if (player) { try { player.stopAll(); player.vm.quit && player.vm.quit(); } catch (e) {} document.getElementById("stage").textContent = ""; }
+        var s = new Scaffolding.Scaffolding();
+        s.width = 480; s.height = 360; s.resizeMode = "preserve-ratio"; s.editableLists = false; s.shouldConnectPeripherals = false; s.usePackagedRuntime = false;
+        s.setup();
+        s.appendTo(document.getElementById("stage"));
+        s.vm.setCompatibilityMode(true);
+        // Whatever a project asks for from the internet stays unanswered.
+        s.vm.securityManager = Object.assign(s.vm.securityManager || {}, { getSandboxMode: function () { return "worker"; }, canLoadExtensionFromProject: function () { return false; } });
+        s.loadProject(bytes).then(function () {
+          player = s;
+          tell({ is: "ready", sprites: s.vm.runtime.targets.length });
+        }, function (err) { tell({ is: "trouble", say: String((err && err.message) || err).slice(0, 300) }); });
+        s.vm.on("PROJECT_RUN_START", function () { tell({ is: "running" }); });
+        s.vm.on("PROJECT_RUN_STOP", function () { tell({ is: "stopped" }); });
+      }
+      tell({ is: "here" });
+    </script>
+  </body>
+</html>

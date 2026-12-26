@@ -1,0 +1,119 @@
+// The shelf of exercise books, and the first time somebody opens it.
+import { useEffect, useState } from "react";
+import { useLocation } from "wouter";
+import type { Card, Hello } from "@git4kids/desk/types";
+import { bytesOf, call, changed, post, toBase64, useData, usePress } from "./api.ts";
+import { useHello } from "./hello.ts";
+import { HubShelf } from "./hub.tsx";
+import { People, Settings } from "./settings.tsx";
+import { Button, Dialog, DropZone, Face, Field, Icon, Trouble, pickFile, tell } from "./ui.tsx";
+import { sayWhen, useT } from "./words.ts";
+import type { Word } from "./words.ts";
+
+export const COLORS = ["red", "blue", "green", "yellow", "violet", "orange", "teal", "pink"];
+
+/** Accents and spaces are fine in a first name. Two names are written "Ada & Bo". */
+export function FirstTime({ hello }: { hello: Hello }) {
+  const { t, lang } = useT(), [who, setWho] = useState(""), { press, busy, error } = usePress();
+  const go = (e: React.FormEvent) => { e.preventDefault(); if (who.trim()) press(async () => { await post("hello", { who, lang }); changed("hello"); }); };
+  return (
+    <main className="first">
+      <form className="cover blue big" onSubmit={go}>
+        <div className="label">
+          <h1>{t("helloTitle")}</h1>
+          <Field label={t("helloName")} value={who} onChange={(e) => setWho(e.target.value)} maxLength={30} autoFocus autoComplete="given-name" hint={t("helloWhy")} />
+          <Trouble error={error} />
+          <Button look="main" type="submit" disabled={busy || !who.trim()}>{t("helloGo")}</Button>
+          <LangPick value={hello.lang} />
+        </div>
+      </form>
+    </main>
+  );
+}
+
+export function LangPick({ value }: { value: string }) {
+  const set = (lang: string) => void post("hello", { lang }).then(() => { changed("hello"); changed("p/"); });
+  return <div className="pick" role="group">{(["da", "en"] as const).map((l) => <button type="button" key={l} aria-pressed={value === l} onClick={() => set(l)}>{l === "da" ? "Dansk" : "English"}</button>)}</div>;
+}
+
+export function Cover({ card, onClick, by }: { card: Card; onClick: () => void; by?: string }) {
+  const { t, lang } = useT();
+  return (
+    <button type="button" className={`cover ${card.color}`} onClick={onClick}>
+      <span className="label">
+        <b>{card.name}</b>
+        <span>{by ?? (card.people.join(", ") || t("never"))}</span>
+        <span>{card.last ? sayWhen(lang, card.last) : t("never")}</span>
+      </span>
+      {card.choices > 0 && <span className="flagged">{card.choices === 1 ? t("choices1") : t("choicesN", { n: card.choices })}</span>}
+    </button>
+  );
+}
+
+export async function takeFiles(files: File[], go: (at: string) => void, t: ReturnType<typeof useT>["t"]): Promise<void> {
+  for (const f of files) {
+    const r = await call<{ id: string; is?: string; moment?: unknown; lane?: string }>("POST", `take?name=${encodeURIComponent(f.name)}`, f);
+    changed("cards");
+    changed(`p/${r.id}`);
+    tell(r.is === "old" || r.is === "same" ? t("oldCopy") : t("tookIn"));
+    if (files.length === 1) go(`/p/${r.id}`);
+  }
+}
+
+export function Shelf() {
+  const { t, oops } = useT(), hello = useHello(), [, go] = useLocation();
+  const { data: cards, error } = useData<Card[]>("cards");
+  const [open, setOpen] = useState<"new" | "settings" | "who" | null>(null);
+  useEffect(() => { document.title = "git4kids"; }, []);
+  const take = (files: File[]) => void takeFiles(files, go, t).catch((e) => tell(oops(e), undefined, true));
+  return (
+    <DropZone say={t("dropHere")} onFiles={take}>
+      <header className="top">
+        <h1>{t("shelf")}</h1>
+        <span className="space" />
+        {hello.place === "here" && <button type="button" className="me" onClick={() => setOpen("who")}><Face who={hello.who} /><span>{hello.who}</span></button>}
+        <Button look="quiet" icon="gear" aria-label={t("settings")} title={t("settings")} onClick={() => setOpen("settings")} />
+      </header>
+      <main className="shelf">
+        <Trouble error={error} />
+        {hello.warnings?.includes("second") && <p className="notice">{t("secondBad")}</p>}
+        <div className="boards">
+          {cards?.map((c) => <Cover key={c.id} card={c} onClick={() => go(`/p/${c.id}`)} />)}
+          {cards && <button type="button" className="cover blank" onClick={() => setOpen("new")}><Icon name="plus" size={34} /><b>{t("newProject")}</b></button>}
+        </div>
+        {cards && <p className="under-shelf">{cards.length ? t("dropHere") : t("emptyShelf")} <Button icon="folder" onClick={() => pickFile("", take, { multiple: true })}>{t("pickFile")}</Button></p>}
+        <HubShelf />
+      </main>
+      {open === "new" && <NewProject onClose={() => setOpen(null)} onMade={(id) => go(`/p/${id}`)} count={cards?.length ?? 0} />}
+      {open === "settings" && <Settings onClose={() => setOpen(null)} />}
+      {open === "who" && <People onClose={() => setOpen(null)} />}
+    </DropZone>
+  );
+}
+
+const KINDS: [string, Word, Word][] = [["scratch", "kScratch", "kScratchWhy"], ["blocks", "kBlocks", "kBlocksWhy"], ["web", "kWeb", "kWebWhy"], ["code", "kCode", "kCodeWhy"]];
+
+function NewProject({ onClose, onMade, count }: { onClose: () => void; onMade: (id: string) => void; count: number }) {
+  const { t } = useT(), { press, busy, error } = usePress();
+  const [kind, setKind] = useState("scratch"), [name, setName] = useState(""), [color, setColor] = useState(COLORS[count % COLORS.length]);
+  const make = () => press(async () => { const { id } = await post<{ id: string }>("projects", { name, kind, color }); changed("cards"); onMade(id); });
+  return (
+    <Dialog title={t("whatKind")} onClose={onClose} foot={<Button look="main" type="submit" form="new" disabled={busy || !name.trim()}>{t("makeIt")}</Button>}>
+      <form id="new" onSubmit={(e) => { e.preventDefault(); if (name.trim()) make(); }}>
+        <div className="kinds" role="radiogroup" aria-label={t("whatKind")}>
+          {KINDS.map(([k, w, why]) => <label key={k} className={kind === k ? "on" : ""}><input type="radio" name="kind" checked={kind === k} onChange={() => setKind(k)} /><b>{t(w)}</b><span>{t(why)}</span></label>)}
+        </div>
+        <Field label={t("nameIt")} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus />
+        <CoverPick value={color} onChange={setColor} />
+        <Trouble error={error} />
+      </form>
+    </Dialog>
+  );
+}
+
+export function CoverPick({ value, onChange }: { value: string; onChange: (c: string) => void }) {
+  const { t } = useT();
+  return <fieldset className="covers"><legend>{t("cover")}</legend>{COLORS.map((c) => <label key={c} className={`swatch ${c}`}><input type="radio" name="cover" aria-label={c} checked={value === c} onChange={() => onChange(c)} /><i /></label>)}</fieldset>;
+}
+
+export const asData = async (f: Blob): Promise<string> => toBase64(await bytesOf(f));

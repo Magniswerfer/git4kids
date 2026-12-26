@@ -1,0 +1,28 @@
+// One step, close up: what is different, and everything you can do with it.
+import { useState } from "react";
+import type { Overview, Part, Step } from "@git4kids/desk/types";
+import { sayFacts, upper } from "@git4kids/desk/words";
+import { act, seenArg, useData, usePress } from "./api.ts";
+import { Parts } from "./parts.tsx";
+import { PlayAt } from "./players.tsx";
+import { Button, Dialog, Face, Switch, Trouble, tell } from "./ui.tsx";
+import { sayWhen, useT } from "./words.ts";
+
+export function StepView({ overview: o, step: s, readOnly, onClose, onLane }: { overview: Overview; step: Step; readOnly?: boolean; onClose: () => void; onLane: (l: string) => void }) {
+  const { t, lang } = useT(), id = o.info.id, lane = o.lane.id, { press, busy, error } = usePress(), [play, setPlay] = useState(false);
+  const { data: parts, error: bad } = useData<Part[]>(`p/${id}/compare?lane=${lane}&from=${seenArg(s.before)}&to=${seenArg(s.after)}`);
+  const undo = { label: t("undo"), go: () => void act(id, { do: "undo", lane }) };
+  return (
+    <Dialog wide title={upper(sayFacts(s.facts, lang, 2))} onClose={onClose}
+      foot={!readOnly && <>
+        <div className="switch-row"><Switch on={s.off !== "all"} half={s.off === "some"} disabled={busy} label={s.off ? t("turnOn") : t("turnOff")} onChange={() => press(() => act(id, { do: s.off ? "on" : "off", lane, changes: s.changes }))} /><span><b>{s.off ? t("turnOn") : t("turnOff")}</b><small>{t("onlyMe")}</small></span></div>
+        <span className="space" />
+        {lane !== "main" && <Button disabled={busy} onClick={() => press(async () => { await act(id, { do: "bring", from: lane, into: "main", changes: s.changes }); tell(t("brought")); onLane("main"); onClose(); })}>{t("bringOver")}</Button>}
+        <Button icon="undo" title={t("goBackWhy")} disabled={busy} onClick={() => press(async () => { await act(id, { do: "back", lane, moment: s.after }); tell(t("backNow"), undo); onClose(); })}>{t("goBackHere")}</Button>
+      </>}>
+      <p className="by"><Face who={s.who} size={26} />{s.who}, {sayWhen(lang, s.end)}{s.off && <em>{t(s.off === "all" ? "switchedOff" : "partlyOff")}</em>}<span className="space" /><Button aria-pressed={play} onClick={() => setPlay(!play)}>{play ? t("open") : t("playThen")}</Button></p>
+      <Trouble error={error ?? bad} />
+      {play ? <div className="then"><PlayAt project={id} lane={lane} at={s.after} kind={o.info.kind} /></div> : parts ? <Parts project={id} parts={parts} /> : !bad && <p className="quiet">{t("loading")}</p>}
+    </Dialog>
+  );
+}

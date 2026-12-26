@@ -57,7 +57,7 @@ export class Home {
     fs.mkdirSync(this.piles, { recursive: true, mode: 0o700 });
     fs.mkdirSync(projects, { recursive: true });
     const danish = /^da/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale);
-    this.settings = { who: "", people: [], lang: danish ? "da" : "en", second: null, downloads: false, hub: null, ...readJsonFile<Partial<Settings>>(this.settingsFile, {}) };
+    this.settings = { who: "", people: [], lang: danish ? "da" : "en", second: null, downloads: true, hub: null, ...readJsonFile<Partial<Settings>>(this.settingsFile, {}) };
     this.device = this.whoAmI();
   }
 

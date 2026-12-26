@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "description": "Version history for kids: branches and merges that just work, for Scratch, blocks and code.",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "type": "module",
   "workspaces": [
     "packages/*"
@@ -12,13 +12,14 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "npm run build && node --disable-warning=ExperimentalWarning packages/hub/src/main.ts",
-    "demo": "npm run build && node --disable-warning=ExperimentalWarning packages/hub/src/demo.ts",
-    "dev": "node scripts/dev.mjs",
+    "start": "npm run build && node --disable-warning=ExperimentalWarning packages/app/src/main.ts",
+    "dev": "npm run dev -w @git4kids/web",
     "build": "npm run build -w @git4kids/web",
     "check": "tsc --noEmit -p . && tsc --noEmit -p packages/web",
     "test": "node --disable-warning=ExperimentalWarning --test \"packages/*/test/*.test.ts\"",
-    "month": "node packages/core/test/month.ts"
+    "month": "node packages/core/test/month.ts",
+    "g4k": "node --disable-warning=ExperimentalWarning packages/app/src/main.ts",
+    "hub": "npm run build && node --disable-warning=ExperimentalWarning packages/hub/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

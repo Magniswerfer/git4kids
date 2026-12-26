@@ -1,6 +1,6 @@
 // One project, as the screens see it. Nothing in here knows whether it runs on a
 // kid's own computer or on a hub: that is decided by whoever calls it.
-import { MAIN, ROOT, findIn, hashOf, laneOf, makersOf, sharesOf, stepsOf, storyOf } from "@git4kids/core";
+import { MAIN, ROOT, findIn, hashOf, laneOf, makersOf, momentAfter, sharesOf, stepsOf, storyOf } from "@git4kids/core";
 import type { Files, OpenChoice, Project, Seen, Shown } from "@git4kids/core";
 import { compare, scriptsAsText } from "@git4kids/core/compare";
 import type { Act, Card, ChoiceOptionView, ChoiceView, FileInfo, LaneInfo, Overview, SaveReply } from "./types.ts";
@@ -140,8 +140,11 @@ function neighbour(shown: Shown, id: string, on: string[]): number {
 
 // --------------------------------------------------------------------- saving
 
-export function save(p: Project, lane: string, files: Files, who: string, base: Seen | undefined, when?: number): SaveReply {
-  const r = p.save(lane, files, { who, base, when });
+/** `again`: an editor hands something over without knowing whether an earlier save of it got here.
+ *  Then it may have grown from any of that person's own saves since, and the closest one is used. */
+export function save(p: Project, lane: string, files: Files, who: string, base: Seen | undefined, when?: number, again = false): SaveReply {
+  const since = base && again ? p.view(lane).changes.filter((c) => c.who === who && c.file && laneOf(c.stream) === lane && (base[c.stream] ?? 0) < c.n).slice(-60).map(momentAfter) : [];
+  const r = p.save(lane, files, { who, base: since.length ? [base!, ...since] : base, when });
   wake(p, lane, who);
   return { is: r.is, moment: r.moment, woven: r.is === "saved" ? r.woven : base !== undefined && momentKey(base) !== momentKey(p.view(lane).seen) };
 }
@@ -174,11 +177,10 @@ export function act(p: Project, who: string, a: Act, when = Date.now()): { lane?
     }
     case "on": p.switchOn(a.lane, who, a.changes, when); return {};
     case "try": return { lane: p.tryOut(who, clean(a.name) || "?", a.lane, when).id };
-    case "keep": p.keepTryOut(who, a.lane, when); return { lane: p.lane(a.lane).on ?? MAIN };
-    case "aside": {
+    case "keep": case "aside": {
       const l = p.lane(a.lane);
-      p.setAside(who, a.lane);
-      if (a.why?.trim()) p.addPage({ kind: "decision", who, lane: l.on ?? MAIN, text: a.why.trim(), about: { lane: a.lane, chose: "aside" }, when });
+      if (a.do === "keep") p.keepTryOut(who, a.lane, when); else p.setAside(who, a.lane);
+      if (a.why?.trim()) p.addPage({ kind: "decision", who, lane: l.on ?? MAIN, ask: l.name, text: a.why.trim(), about: { lane: a.lane, chose: a.do === "keep" ? "kept" : "aside" }, when });
       return { lane: l.on ?? MAIN };
     }
     case "reopen": p.reopen(who, a.lane); return { lane: a.lane };

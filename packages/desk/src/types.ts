@@ -26,6 +26,8 @@ export interface Overview {
   last: { who: string; when: number } | null;
   steps: number;
   problems: string[];
+  /** On a hub: this person may look and play, but not change anything. */
+  look?: boolean;
 }
 
 export interface ChoiceView {
@@ -60,8 +62,8 @@ export type Act =
   | { do: "back"; lane: string; moment: Seen }
   | { do: "off" | "on"; lane: string; changes: string[] }
   | { do: "try"; lane: string; name: string }
-  | { do: "keep" | "reopen"; lane: string }
-  | { do: "aside"; lane: string; why?: string }
+  | { do: "reopen"; lane: string }
+  | { do: "keep" | "aside"; lane: string; why?: string }
   | { do: "name-lane"; lane: string; name: string }
   | { do: "bring"; from: string; into: string; changes: string[] }
   | { do: "choose"; lane: string; choice: string; pick: number }

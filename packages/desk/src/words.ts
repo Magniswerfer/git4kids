@@ -17,6 +17,12 @@ const THING: Record<Lang, Record<What, [string, string]>> = {
   },
 };
 
+/** Several of the same kind, with "the": "the files a, b and c". */
+const MANY: Record<Lang, Record<What, string>> = {
+  en: { file: "files", sprite: "sprites", costume: "costumes", backdrop: "backdrops", sound: "sounds", variable: "variables", list: "lists", message: "messages", script: "scripts", block: "blocks", function: "functions", comment: "comments" },
+  da: { file: "filerne", sprite: "spritene", costume: "kostumerne", backdrop: "baggrundene", sound: "lydene", variable: "variablerne", list: "listerne", message: "beskederne", script: "scriptene", block: "blokkene", function: "funktionerne", comment: "kommentarerne" },
+};
+
 const n = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 const list = (parts: string[], and: string): string => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} ${and} ${parts.at(-1)}`);
 
@@ -64,11 +70,25 @@ export function sayFact(f: Fact, lang: Lang): string {
 
 /** The few most telling facts of a step, in one line. */
 export function sayFacts(facts: Fact[], lang: Lang, most = 3): string {
-  const short = facts.filter((f) => f.k !== "wrote" || facts.length === 1);
-  const said = (short.length ? short : facts).slice(0, most).map((f) => sayFact(f, lang));
-  const more = short.length - said.length;
-  const all = list(said, lang === "da" ? "og" : "and");
-  return more > 0 ? `${said.join(", ")} ${lang === "da" ? `og ${more} ting mere` : `and ${more} more things`}` : all;
+  const da = lang === "da", and = da ? "og" : "and";
+  // Undoing as you go is part of making something; it only needs saying when nothing else happened.
+  const telling = facts.filter((f) => f.k !== "wrote" && !(f.k === "did" && (f.did.k === "undo" || f.did.k === "redo")));
+  const short = telling.length ? telling : facts.slice(0, 1);
+  const said: string[] = [];
+  let told = 0;
+  for (let i = 0; i < short.length && said.length < most; i++) {
+    const f = short[i];
+    const same = f.k === "new" || f.k === "gone" ? short.filter((g) => g.k === f.k && g.what === f.what && g.in === f.in) : [f];
+    if (same[0] !== f) continue;
+    told += same.length;
+    if ((f.k === "new" || f.k === "gone") && same.length > 1) {
+      const names = same.slice(0, 4).map((g) => (g as { name: string }).name), rest = same.length - names.length;
+      const which = rest ? `${names.join(", ")} ${and} ${rest} ${da ? "mere" : "more"}` : list(names, and);
+      said.push(`${f.k === "new" ? (da ? "lavede" : "made the") : da ? "fjernede" : "took away the"} ${MANY[lang][f.what]} ${which}${f.in ? ` ${da ? "i" : "in"} ${f.in}` : ""}`);
+    } else said.push(sayFact(f, lang));
+  }
+  const more = short.length - told;
+  return more > 0 ? `${said.join(", ")} ${da ? `og ${more} ting mere` : `and ${more} more ${more === 1 ? "thing" : "things"}`}` : list(said, and);
 }
 
 export const upper = (s: string): string => s.slice(0, 1).toUpperCase() + s.slice(1);

@@ -27,7 +27,7 @@ export interface Step {
   start: number;
   end: number;
   changes: string[];
-  /** The project just before and just after. */
+  /** The project just after, and the same without this step (so what others did meanwhile is in both). */
   before: Seen;
   after: Seen;
   facts: Fact[];
@@ -42,6 +42,12 @@ export type Entry =
 const PAUSE = 10 * 60_000;
 const LONGEST = 45 * 60_000;
 
+const joined = (a: Seen, b: Seen): Seen => {
+  const out = { ...a };
+  for (const k in b) out[k] = Math.max(out[k] ?? 0, b[k]);
+  return out;
+};
+
 /** Groups what one person did in one go. */
 export function stepsOf(p: Project, lane: string): Step[] {
   const v = p.view(lane);
@@ -52,15 +58,16 @@ export function stepsOf(p: Project, lane: string): Step[] {
   const stars = [...p.stars.values()].filter((s) => s.lane === lane && !s.removed).map((s) => s.when).sort((a, b) => a - b);
   for (const c of v.changes) {
     if (laneOf(c.stream) !== lane) continue;
-    const key = `${c.who}|${c.stream}`;
+    // The same person at the same computer, also when an editor and a folder were saved side by side.
+    const key = `${c.who}|${c.stream.replace(/\.\d+$/, "")}`;
     const last = open.get(key);
     const plain = !c.did || c.did.k === "undo" || c.did.k === "redo";
     // Undoing something that was made a moment ago is part of the same sitting.
-    const fits = last && plain && c.when - last.end < PAUSE && c.when - last.start < LONGEST && !stars.some((t) => t > last.end && t <= c.when);
+    const fits = last && plain && Math.abs(c.when - last.end) < PAUSE && c.when - last.start < LONGEST && !stars.some((t) => t > last.end && t <= c.when);
     if (fits) {
       last.changes.push(c.id);
       last.end = Math.max(last.end, c.when);
-      last.after = momentAfter(c);
+      last.after = joined(last.after, momentAfter(c));
       parts.get(last)!.push(c);
       continue;
     }
@@ -74,6 +81,8 @@ export function stepsOf(p: Project, lane: string): Step[] {
     const off = s.changes.filter((c) => v.off.has(c)).length;
     s.off = off === 0 ? null : off === s.changes.length ? "all" : "some";
     s.facts = factsOf(state, parts.get(s)!);
+    s.before = { ...s.after };
+    for (const c of parts.get(s)!) if (c.n - 1 < (s.before[c.stream] ?? 0)) { if (c.n > 1) s.before[c.stream] = c.n - 1; else delete s.before[c.stream]; }
   }
   return out.filter((s) => s.facts.length);
 }

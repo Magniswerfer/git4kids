@@ -2,7 +2,7 @@
   "name": "@git4kids/core",
   "version": "0.1.0",
   "type": "module",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "exports": {
     ".": "./src/index.ts",
     "./node": "./src/node.ts",

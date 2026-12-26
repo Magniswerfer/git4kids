@@ -69,7 +69,7 @@ export function sendPage(res: ServerResponse, dir: string, url: string): void {
     "cache-control": rel.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
-    ...(rel.startsWith("assets/") || rel.startsWith("blockly/") ? { "access-control-allow-origin": "*" } : {}),
+    ...(rel.startsWith("assets/") || rel.startsWith("vendor/") ? { "access-control-allow-origin": "*" } : {}),
     ...(name.endsWith(".html") ? { "content-security-policy": room ? ROOM : PAGE, "permissions-policy": "camera=(self), microphone=(self), geolocation=()" } : {}),
   });
   res.end(data);

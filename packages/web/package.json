@@ -1,1 +1,30 @@
-{"name":"@git4kids/web","version":"0.1.0","private":true,"type":"module","license":"MIT","scripts":{"build":"vite build","dev":"vite"},"dependencies":{"@codemirror/lang-css":"6.3.1","@codemirror/lang-html":"6.4.12","@codemirror/lang-javascript":"6.2.5","@codemirror/lang-python":"6.2.1","@codemirror/state":"6.7.6","@codemirror/view":"6.44.5","@fontsource/andika":"6.0.0","@fontsource/commit-mono":"6.0.0","@fontsource/lilita-one":"6.0.0","@git4kids/core":"0.1.0","@turbowarp/scaffolding":"0.4.0","blockly":"13.5.1","codemirror":"6.0.2","react":"19.3.1","react-dom":"19.3.1","scratchblocks":"3.7.2","wouter":"3.13.0"}}
+{
+  "name": "@git4kids/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.5",
+    "@fontsource/andika": "6.0.0",
+    "@fontsource/commit-mono": "6.0.0",
+    "@fontsource/lilita-one": "6.0.0",
+    "@git4kids/core": "0.1.0",
+    "@turbowarp/scaffolding": "0.4.0",
+    "blockly": "13.5.1",
+    "codemirror": "6.0.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "scratchblocks": "3.7.2",
+    "wouter": "3.13.0"
+  }
+}
