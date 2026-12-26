@@ -39,6 +39,19 @@ test("two new functions at the end of the file both arrive, whole", () => {
   assert.match(r.text, /def dig\(\):\n    print\("down"\)\n    print\("down more"\)\n/);
 });
 
+test("both write the same lines in one place, and one of them writes more", () => {
+  const w = (...l: string[]) => `begin();\n${l.map((x) => `${x}();\n`).join("")}end();\n`;
+  for (const more of [["fly", "music"], ["show", "fly"], ["show", "fly", "music"]]) {
+    assert.equal(both("a.js", w(), w(...more), w("fly")).text, w(...more));
+    assert.equal(both("a.js", w(), w("fly"), w(...more)).text, w(...more));
+  }
+  assert.equal(both("a.js", w(), w("fly"), w("swim")).choices, 0);
+  // Somebody who does it with the other one on the screen means it.
+  const p = start({ "a.js": w("fly") });
+  p.save(MAIN, files({ "a.js": w("fly", "fly") }), { who: "Bo", base: p.view(MAIN).seen, when: tick() });
+  assert.equal(read(p, "a.js"), w("fly", "fly"));
+});
+
 test("both adding to one list", () => {
   const r = both("a.js", 'const pets = ["cat"];\n', 'const pets = ["cat", "dog"];\n', 'const pets = ["cat", "fish"];\n');
   assert.equal(r.text, 'const pets = ["cat", "dog", "fish"];\n');

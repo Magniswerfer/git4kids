@@ -1,5 +1,5 @@
 import type { Raw } from "../look.ts";
-import type { Thing } from "../types.ts";
+import type { Change, Thing } from "../types.ts";
 
 export type Things = Map<string, Thing>;
 
@@ -42,4 +42,31 @@ export const extOf = (name: string): string => /\.([a-z0-9]+)$/i.exec(name)?.[1]
 
 export function addMark(m: Map<string, number>, k: string): void {
   m.set(k, (m.get(k) ?? 0) + 1);
+}
+
+/**
+ * Two people put the same things in the same place without knowing of each other. One lot is enough. One of
+ * them may have made more than the other: then it is the shorter one that is too many.
+ */
+export function onlyOnce(ids: string[], by: (id: string) => Change | undefined, unmet: (a: string, b: string) => boolean, same: (a: string, b: string) => boolean, counts: (id: string) => boolean = () => true): string[] {
+  const within = (few: string[], many: string[]) => few.some(counts) && many.some((_, at) => at + few.length <= many.length && few.every((id, i) => same(many[at + i], id)));
+  const out: string[] = [];
+  let run: string[] = [];
+  for (let k = 0; k < ids.length;) {
+    let e = k + 1;
+    while (e < ids.length && by(ids[e])?.stream === by(ids[k])?.stream && by(ids[e])?.who === by(ids[k])?.who) e++;
+    let next = ids.slice(k, e);
+    k = e;
+    // Where two passages meet, only that counts which neither had seen of the other's.
+    let from = run.length, to = 0;
+    while (from > 0 && unmet(run[from - 1], next[0])) from--;
+    while (run.length && to < next.length && unmet(run[run.length - 1], next[to])) to++;
+    const a = run.slice(from), b = next.slice(0, to);
+    if (b.length <= a.length && within(b, a)) next = next.slice(to);
+    else if (b.length > a.length && within(a, b)) out.length -= a.length;
+    if (!next.length) continue;
+    out.push(...next);
+    run = next;
+  }
+  return out;
 }

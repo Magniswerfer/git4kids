@@ -1,6 +1,7 @@
 // What all block languages share: keeping stacks of blocks legal when two people built on them.
 import { apart, elsewhere, inOrder } from "../state.ts";
 import type { Op, Thing } from "../types.ts";
+import { onlyOnce } from "./format.ts";
 import type { Shown, Things } from "./format.ts";
 
 export const at = (things: Things, id: string): Thing => things.get(id)!;
@@ -36,24 +37,8 @@ export const unmet = (shown: Shown, a: string, b: string): boolean => {
 };
 
 /** Both added the very same blocks in the same place: one lot is enough. */
-export function hideTwinRuns(shown: Shown, list: string[]): string[] {
-  const out: string[] = [];
-  let run: string[] = [];
-  for (let k = 0; k < list.length;) {
-    const by = madeBy(shown, list[k]);
-    let e = k + 1;
-    while (e < list.length && madeBy(shown, list[e])?.stream === by?.stream && madeBy(shown, list[e])?.who === by?.who) e++;
-    const next = list.slice(k, e);
-    k = e;
-    if (run.length >= next.length) {
-      const tail = run.slice(run.length - next.length);
-      if (tail.every((id, i) => unmet(shown, id, next[i]) && sayBlock(shown.things, id) === sayBlock(shown.things, next[i]))) continue;
-    }
-    out.push(...next);
-    run = next;
-  }
-  return out;
-}
+export const hideTwinRuns = (shown: Shown, list: string[]): string[] =>
+  onlyOnce(list, (id) => madeBy(shown, id), (a, b) => unmet(shown, a, b), (a, b) => sayBlock(shown.things, a) === sayBlock(shown.things, b));
 
 /** Two things in one hole. Shows the newest, and offers the choice. */
 export function settleSlot(shown: Shown, block: Thing, slot: string, loose?: { key: string }): void {

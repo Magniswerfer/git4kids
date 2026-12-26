@@ -101,6 +101,21 @@ test("both add a forever at the end of the same script", () => {
   assert.equal(Object.values<J>(cat.blocks).filter((x) => x.opcode === "event_whenflagclicked").length, 2, "the second gets its own green flag");
 });
 
+test("both add the same blocks at the end of a script, and one of them adds more", () => {
+  const add = (...stack: Spec[]) => (g: { json: J }, rnd: () => number) => {
+    const cat = sprite(g.json, "Cat"), last = findId(cat, "motion_turnright"), next = cat.blocks[last].next, id = addScript(cat, stack, rnd);
+    let end = id;
+    while (cat.blocks[end].next) end = cat.blocks[end].next;
+    Object.assign(cat.blocks[id], { parent: last, topLevel: false }); cat.blocks[last].next = id;
+    cat.blocks[end].next = next; cat.blocks[next].parent = end;
+  };
+  const few = [say("Ouch")], many = [move(3), say("Ouch"), turn(4)];
+  for (const [ada, bo] of [[few, many], [many, few]]) {
+    const cat = sprite(both(add(...ada), add(...bo)).json, "Cat");
+    assert.equal(Object.values<J>(cat.blocks).filter((x) => x.opcode === "looks_say").length, 2, "Ouch once, and the Hello that was there");
+  }
+});
+
 test("one wraps blocks in a repeat while the other adds one in the middle and edits one", () => {
   const r = both((g, rnd) => {
     const cat = sprite(g.json, "Cat"), f = findId(cat, "event_whenflagclicked"), m = findId(cat, "motion_movesteps"), t = findId(cat, "motion_turnright"), l = findId(cat, "looks_switchcostumeto");

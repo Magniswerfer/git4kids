@@ -5,7 +5,7 @@ import { apart, elsewhere } from "../state.ts";
 import type { Thing } from "../types.ts";
 import { alike } from "../weave.ts";
 import type { Format, ReadTo, Shown } from "./format.ts";
-import { addMark, extOf } from "./format.ts";
+import { addMark, extOf, onlyOnce } from "./format.ts";
 
 const MAX_BYTES = 1_000_000;
 const MAX_LINES = 20_000;
@@ -117,28 +117,12 @@ export function matchLines(old: Line[], now: Line[]): number[] {
 
 const sayLine = (t: Thing) => `${t.props.i}${t.props.t}`;
 
-/** Both added exactly the same lines in the same place: one copy is enough. */
+/** Both added the same lines in the same place: one copy is enough. */
 function hideTwins(file: Thing, shown: Shown): void {
   const ids = file.kids.lines;
   if (!ids) return;
-  const by = (id: string) => shown.state.nodes.get(id)!.addedBy;
-  const out: string[] = [];
-  let run: string[] = [];
-  for (let k = 0; k < ids.length;) {
-    let e = k + 1;
-    while (e < ids.length && by(ids[e]).stream === by(ids[k]).stream && by(ids[e]).who === by(ids[k]).who) e++;
-    const next = ids.slice(k, e);
-    if (run.length && next.length <= run.length) {
-      const tail = run.slice(run.length - next.length);
-      if (tail.every((id, i) => shown.state.unmet(by(id), by(next[i])) && sayLine(shown.things.get(id)!) === sayLine(shown.things.get(next[i])!)) && next.some((id) => shown.things.get(id)!.props.t)) {
-        k = e;
-        continue;
-      }
-    }
-    out.push(...next);
-    run = next;
-    k = e;
-  }
+  const by = (id: string) => shown.state.nodes.get(id)!.addedBy, line = (id: string) => shown.things.get(id)!;
+  const out = onlyOnce(ids, by, (a, b) => shown.state.unmet(by(a), by(b)), (a, b) => sayLine(line(a)) === sayLine(line(b)), (id) => !!line(id).props.t);
   // The same import written in two different places.
   const seen = new Map<string, string>();
   file.kids.lines = out.filter((id) => {
