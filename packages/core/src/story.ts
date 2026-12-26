@@ -10,12 +10,13 @@ import type { Change, Did, Json, Seen } from "./types.ts";
 import { ROOT } from "./types.ts";
 
 export type Fact =
-  | { k: "new" | "gone"; what: What; name: string; in?: string }
+  /** `back`: it was there before, and has been brought back. */
+  | { k: "new" | "gone"; what: What; name: string; in?: string; back?: boolean }
   | { k: "renamed"; what: What; from: string; to: string; in?: string }
   | { k: "redrawn"; what: "costume" | "backdrop" | "sound"; name: string; in?: string }
   | { k: "value"; in: string; from: string; to: string; of?: string }
-  | { k: "blocks"; in: string; added: number; removed: number; moved: number }
-  | { k: "lines"; in: string; added: number; removed: number; changed: number; text?: string }
+  | { k: "blocks"; in: string; added: number; removed: number; moved: number; back?: boolean }
+  | { k: "lines"; in: string; added: number; removed: number; changed: number; text?: string; back?: boolean }
   | { k: "did"; did: Did };
 export type What = "file" | "sprite" | "costume" | "backdrop" | "sound" | "variable" | "list" | "message" | "script" | "block" | "function" | "comment";
 
@@ -255,7 +256,7 @@ export function sayValue(state: State, v: Json | undefined): string | null {
 
 /** `state` is how the project is now, and `all` is the same with everything switched on. */
 export function factsOf(state: State, changes: Change[], all: State = state, wasOff: WasOff = () => false): Fact[] {
-  const added = new Set<string>(), gone = new Set<string>(), moved = new Set<string>();
+  const added = new Set<string>(), gone = new Set<string>(), moved = new Set<string>(), back = new Set<string>();
   const set = new Map<string, { id: string; key: string; from: Json | undefined; to: Json }>();
   const did: Fact[] = [];
   const undone = new Set(changes.flatMap((c) => (c.did?.k === "undo" ? c.did.of : [])));
@@ -270,7 +271,7 @@ export function factsOf(state: State, changes: Change[], all: State = state, was
     }
     for (const op of c.ops) {
       if ((op.o === "set" || op.o === "del") && op.tidy) continue;
-      if (op.o === "add") { if (gone.has(op.id)) gone.delete(op.id); else added.add(op.id); }
+      if (op.o === "add") { if (gone.has(op.id)) gone.delete(op.id); else { added.add(op.id); if (c.did?.k === "again") back.add(op.id); } }
       else if (op.o === "del") for (const id of op.ids) { if (added.has(id)) added.delete(id); else gone.add(id); }
       else if (op.o === "move") moved.add(op.id);
       else if (op.o === "set") {
@@ -290,6 +291,8 @@ export function factsOf(state: State, changes: Change[], all: State = state, was
   const lines = new Map<string, { added: number; removed: number; changed: number; text?: string }>();
   const home = (id: string) => nameOf(homeOf(state, id)) || nameOf(homeOf(all, id));
   const count = <T extends object>(m: Map<string, T>, k: string, zero: T): T => { let x = m.get(k); if (!x) m.set(k, (x = zero)); return x; };
+  // How many of the added ones in a place were not there before.
+  const really = new Set<string>();
   const inBlocks = (id: string) => count(blocks, home(id), { added: 0, removed: 0, moved: 0 });
   const inLines = (id: string) => count(lines, home(id), { added: 0, removed: 0, changed: 0 });
 
@@ -297,17 +300,19 @@ export function factsOf(state: State, changes: Change[], all: State = state, was
     for (const id of ids) {
       const n = get(id);
       if (!n || under(id, ids)) continue;
+      const again = k === "new" && back.has(id) ? { back: true } : {};
+      if (k === "new" && !back.has(id)) really.add(home(id));
       if (n.kind === "block") { if (!newest(n, "shadow")) inBlocks(id)[k === "new" ? "added" : "removed"]++; }
       else if (n.kind === "line") {
         const t = String(newest(n, "t") ?? "");
         if (!t.trim()) continue;
         const l = inLines(id), f = FUNCTION.exec(t);
-        if (f) { facts.push({ k, what: "function", name: f[1], in: home(id) }); continue; }
+        if (f) { facts.push({ k, what: "function", name: f[1], in: home(id), ...again }); continue; }
         l[k === "new" ? "added" : "removed"]++;
         // One line is best told by saying what it says.
         l.text ??= t.length > 60 ? `${t.slice(0, 57)}…` : t;
-      } else if (n.parent === ROOT) facts.push({ k, what: "file", name: nameOf(n) });
-      else if (MEDIA[n.kind]) facts.push({ k, what: n.kind === "costume" && get(n.parent)?.kind === "stage" ? "backdrop" : MEDIA[n.kind], name: n.kind === "comment" ? String(newest(n, "text") ?? "").slice(0, 60) : nameOf(n), ...(n.kind === "sprite" ? {} : { in: home(id) }) });
+      } else if (n.parent === ROOT) facts.push({ k, what: "file", name: nameOf(n), ...again });
+      else if (MEDIA[n.kind]) facts.push({ k, what: n.kind === "costume" && get(n.parent)?.kind === "stage" ? "backdrop" : MEDIA[n.kind], name: n.kind === "comment" ? String(newest(n, "text") ?? "").slice(0, 60) : nameOf(n), ...(n.kind === "sprite" ? {} : { in: home(id) }), ...again });
     }
   };
   each(added, "new");
@@ -329,15 +334,17 @@ export function factsOf(state: State, changes: Change[], all: State = state, was
       else inBlocks(id);
     }
   }
+  const came = (where: string, n: number) => (n && back.size && !really.has(where) ? { back: true } : {});
   if (values.length <= 3) facts.push(...values);
   else for (const f of values) if (f.k === "value" && f.of !== undefined) count(blocks, f.in, { added: 0, removed: 0, moved: 0 }).moved++;
-  for (const [name, n] of blocks) if (n.added + n.removed + n.moved) facts.push({ k: "blocks", in: name, ...n });
+  for (const [name, n] of blocks) if (n.added + n.removed + n.moved) facts.push({ k: "blocks", in: name, ...n, ...came(name, n.added) });
   for (const [name, n] of lines) {
     // Lines that were changed are told one by one when there are only a few.
     const changed = values.length > 3 ? n.changed : 0;
-    if (n.added + n.removed + changed) facts.push({ k: "lines", in: name, added: n.added, removed: n.removed, changed, ...(n.added + n.removed === 1 && n.text ? { text: n.text } : {}) });
+    if (n.added + n.removed + changed) facts.push({ k: "lines", in: name, added: n.added, removed: n.removed, changed, ...(n.added + n.removed === 1 && n.text ? { text: n.text } : {}), ...came(name, n.added) });
   }
-  return [...did, ...facts];
+  // What came back says so itself.
+  return [...did.filter((f) => !(f.k === "did" && f.did.k === "again" && facts.some((x) => "back" in x))), ...facts];
 }
 
 // ------------------------------------------------------------ finding things
@@ -373,7 +380,8 @@ export function findIn(p: Project, lane: string, words: string): Hit[] {
   for (const n of state.nodes.values()) {
     if (n.id === ROOT) continue;
     for (const [key, past] of n.past) {
-      if (key[0] === "~") continue;
+      // What a kind of block is called inside is nothing anybody ever wrote.
+      if (key[0] === "~" || (n.kind === "block" && (key === "op" || key === "shadow"))) continue;
       for (const e of past) {
         const t = sayValue(state, e.val);
         if (!t || !t.toLowerCase().includes(want)) continue;

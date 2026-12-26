@@ -4,7 +4,7 @@ import { html } from "@codemirror/lang-html";
 import { css } from "@codemirror/lang-css";
 import { javascript } from "@codemirror/lang-javascript";
 import { python } from "@codemirror/lang-python";
-import { Compartment, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { Compartment, EditorState, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { EditorView, GutterMarker, gutter, keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
@@ -23,8 +23,12 @@ const langOf = (name: string) => {
   return e === "py" ? python() : e === "html" || e === "htm" ? html({ autoCloseTags: false }) : e === "css" ? css() : ["js", "mjs", "ts", "json", "jsx", "tsx"].includes(e ?? "") ? javascript({ typescript: e === "ts", jsx: e === "jsx" || e === "tsx" }) : [];
 };
 
-// Two kinds of help that get in the way of somebody who types slowly and presses Enter at the end of a line:
-// a suggestion that is taken without being picked, and an end tag that is there already when they write it.
+// Help that gets in the way of somebody who types slowly, writes everything themselves and presses Enter at
+// the end of a line: a suggestion that is taken without being picked, and an end tag or a } that is there already.
+const calmly = [
+  autocompletion({ selectOnOpen: false }),
+  Prec.highest(EditorState.languageData.of(() => [{ closeBrackets: { brackets: ["(", "[", "'", '"', "'''", '"""'] } }])),
+];
 
 /** Goes in as far as the file already does. Python that is new gets the four spaces that Thonny and the teacher use. */
 const stepIn = (name: string, text: string): string => {
@@ -106,7 +110,7 @@ export function CodeEditor({ project, lane, name, readOnly, showWho, onState, on
       parent: box.current!,
       state: EditorState.create({
         doc: ready,
-        extensions: [basicSetup, autocompletion({ selectOnOpen: false }), keymap.of([indentWithTab]), indentUnit.of(stepIn(name, ready)), langOf(name), look, inks, EditorView.lineWrapping, who.of([]), EditorState.readOnly.of(!!readOnly), EditorView.contentAttributes.of({ "aria-label": name, spellcheck: "false" }),
+        extensions: [basicSetup, calmly, keymap.of([indentWithTab]), indentUnit.of(stepIn(name, ready)), langOf(name), look, inks, EditorView.lineWrapping, who.of([]), EditorState.readOnly.of(!!readOnly), EditorView.contentAttributes.of({ "aria-label": name, spellcheck: "false" }),
           EditorView.updateListener.of((u) => { if (u.docChanged && !quiet) touch.current(); })],
       }),
     });

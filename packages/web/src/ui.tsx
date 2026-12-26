@@ -62,6 +62,7 @@ export function Dialog({ title, onClose, children, wide, foot }: { title: string
         <div className="inside">{children}</div>
         {foot && <footer>{foot}</footer>}
       </div>
+      <Toasts />
     </dialog>
   );
 }
@@ -75,9 +76,11 @@ const ears = new Set<() => void>();
 const set = (t: Toast[]) => { toasts = t; ears.forEach((f) => f()); };
 export function tell(text: string, act?: Toast["act"], bad = false): void {
   const id = nextId++;
-  set([...toasts.filter((x) => x.text !== text).slice(-2), { id, text, act, bad }]);
+  // An Undo is about the last thing that happened, so there is never more than one.
+  set([...toasts.filter((x) => x.text !== text && !(act && x.act)).slice(-2), { id, text, act, bad }]);
   setTimeout(() => set(toasts.filter((x) => x.id !== id)), act || bad ? 12_000 : 4500);
 }
+/** Nothing behind an open window can be pressed, so the messages are shown inside it. */
 export function Toasts() {
   const list = useSyncExternalStore((f) => { ears.add(f); return () => ears.delete(f); }, () => toasts);
   return <div className="toasts" role="status">{list.map((x) => <div key={x.id} className={`toast ${x.bad ? "bad" : ""}`}><span>{x.text}</span>{x.act && <button type="button" onClick={() => { x.act!.go(); set(toasts.filter((y) => y.id !== x.id)); }}>{x.act.label}</button>}</div>)}</div>;

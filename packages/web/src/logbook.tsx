@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import type { Chapter, Entry, Hit, Overview, Page, Star, Step } from "@git4kids/desk/types";
-import { sayFacts, upper } from "@git4kids/desk/words";
+import { placeName, sayFacts, upper } from "@git4kids/desk/words";
 import { act, useData, usePress } from "./api.ts";
 import { Composer, PageMedia } from "./composer.tsx";
 import { useHello } from "./hello.ts";
@@ -107,7 +107,7 @@ function StepLine({ step: s, steps, project, lane, readOnly, onOpen }: { step: S
     <li className={`step ${s.off === "all" ? "off" : over ? "under" : ""}`}>
       <Switch on={s.off !== "all"} half={s.off === "some"} disabled={busy || readOnly} label={s.off === "all" ? t("turnOn") : t("turnOff")} onChange={() => press(flip)} />
       <button type="button" className="line" onClick={onOpen}>
-        <span><b>{s.who}</b> {sayFacts(s.facts, lang)}{s.off && <em> ({offWord(s, t)})</em>}{over && <em> ({t("hidUnder", { step: sayFacts(over.facts, lang, 1) })})</em>}</span>
+        <span><b>{s.who}</b> {sayFacts(s.facts, lang)}{s.off && <em> ({offWord(s, t)})</em>}{over && <em> ({t("hidUnder", { step: `${over.who} ${sayFacts(over.facts, lang, 1)}` })})</em>}</span>
         <time>{clock(lang, s.end)}</time>
       </button>
       <Trouble error={error} />
@@ -161,6 +161,7 @@ function Find({ project, lane, steps, readOnly, onClose, onStep }: { project: st
   const back = (h: Hit) => press(async () => {
     await act(project, h.page ? { do: "page-back", page: h.page, at: h.at! } : { do: "again", lane, change: h.change!, thing: h.thing! });
     tell(t("gotBack"), { label: t("undo"), go: () => void act(project, { do: "undo", lane }) });
+    onClose();
   });
   const { data, error } = useData<Hit[]>(slow ? `p/${project}/find?lane=${lane}&q=${encodeURIComponent(slow)}` : null);
   return (
@@ -169,7 +170,7 @@ function Find({ project, lane, steps, readOnly, onClose, onStep }: { project: st
       <Trouble error={error ?? bad} />
       {slow && data && (data.length ? <ul className="hits">{data.slice(0, 80).map((h, i) => {
         const s = steps.find((x) => x.id === h.step), can = !readOnly && !h.still && (h.page ? h.at !== undefined : !!h.change && !!h.thing);
-        const say = <><b>{h.text}</b><span>{h.who}, {sayDay(lang, h.when)}{h.in ? `, ${h.in}` : ""}{h.still ? "" : ` (${t("gone")})`}</span></>;
+        const say = <><b className={h.page ? "said-so" : ""}>{h.text}</b><span>{h.who}, {sayDay(lang, h.when)}{h.in ? `, ${placeName(h.in, lang)}` : ""}{h.still ? "" : ` (${t("gone")})`}</span></>;
         return <li key={i}>{s ? <button type="button" className="hit" onClick={() => onStep(s)}>{say}</button> : <div className="hit">{say}</div>}{can && <Button icon="undo" disabled={busy} onClick={() => back(h)}>{t("getBack")}</Button>}</li>;
       })}</ul> : <p className="quiet">{t("findNone")}</p>)}
     </Dialog>

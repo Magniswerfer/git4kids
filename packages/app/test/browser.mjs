@@ -131,6 +131,42 @@ test("half a thought survives a closed window, and a voice can be put in the log
   assert.ok(await page.$eval(".entry.sound audio", (a) => new Promise((ok) => { if (a.readyState) ok(true); a.onloadedmetadata = () => ok(true); a.onerror = () => ok(false); a.load(); })), "and it can be played");
 });
 
+test("what was taken away is found again, and is back with one press", async () => {
+  await page.click("text=Take this file away");
+  await page.click(".sheet footer .main");
+  await until("the file is gone from the folder", () => !fs.existsSync(file()));
+  await page.click(".log-tools >> text=Find");
+  await page.fill(".sheet .field input", "# three");
+  await page.click(".hits li:has-text('# three') >> text=Get it back");
+  await until("all of it is back", () => kept("# three") && kept("HEY") && kept("# from Thonny"));
+  await page.waitForSelector("text=got the file guess.py back");
+});
+
+test("a web game: the editor adds nothing of its own, and a mistake is told where it is", async () => {
+  await page.goto(at);
+  await page.click("text=New project");
+  await page.click(".kinds >> text=Web page");
+  await page.fill("#new .field input", "Boom");
+  await page.click("text=Make it");
+  await page.click('.files button:has-text("game.js")');
+  await page.waitForSelector(".cm-content");
+  const game = path.join(projects, "Boom", "game.js"), was = fs.readFileSync(game, "utf8").trimEnd();
+  await page.click(".cm-content");
+  await page.keyboard.press("Control+End");
+  // A name that begins like one that is known already, with Enter at the end of the line: what is written is what comes.
+  await page.keyboard.type("function sco() {\nlet doc = 1;\ndoc\n}\nsco();\nboom();\n", { delay: 30 });
+  await until("saved", () => fs.readFileSync(game, "utf8").includes("boom();"));
+  const now = fs.readFileSync(game, "utf8");
+  assert.equal(now.slice(was.length).trim(), "function sco() {\n  let doc = 1;\n  doc\n}\nsco();\nboom();");
+  await page.click(".code-bar >> text=Run");
+  const line = now.slice(0, now.indexOf("boom()")).split("\n").length;
+  await page.waitForSelector(`.said >> text=game.js, line ${line}: boom is not defined`);
+  await page.click(".acts >> text=Undo");
+  await page.waitForSelector("text=Something has changed. Press Run to see it.");
+  await page.goto(at);
+  await page.click("text=Guess");
+});
+
 test("nothing of this ever left the computer", async () => {
   const away = [];
   page.on("request", (r) => { if (!/^(http:\/\/127\.0\.0\.1:|data:|blob:|about:)/.test(r.url())) away.push(r.url()); });

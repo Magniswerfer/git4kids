@@ -23,7 +23,7 @@ const browserLang = navigator.language.toLowerCase().startsWith("da") ? "da" : "
 const asked = new URLSearchParams(location.search).get("lang");
 
 function App() {
-  const { data: hello, error } = useData<Hello>(asked ? `hello?lang=${asked}` : "hello");
+  const { data: hello, error } = useData<Hello>(`hello?lang=${asked ?? browserLang}`);
   const lang = hello?.lang ?? browserLang;
   const inside = !!hello?.who;
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);

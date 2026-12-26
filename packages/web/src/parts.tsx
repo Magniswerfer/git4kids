@@ -1,6 +1,7 @@
 // What is different between two moments, drawn the way kids know it: real blocks, real pictures, real lines.
 import { Suspense, lazy } from "react";
 import type { Media, Part } from "@git4kids/desk/types";
+import { placeName } from "@git4kids/desk/words";
 import { blobUrl } from "./api.ts";
 import { useT } from "./words.ts";
 
@@ -33,7 +34,7 @@ export function Parts({ project, parts }: { project: string; parts: Part[] }) {
   for (const p of parts) { const k = p.k === "sprite" ? p.name : p.in; homes.set(k, [...(homes.get(k) ?? []), p]); }
   return <div className="parts">{[...homes].map(([home, list]) => (
     <section key={home}>
-      <h3>{home}{list.filter((p) => p.k === "sprite").map((p) => <span key="s">{tag((p as { is: string }).is)}</span>)}</h3>
+      <h3>{placeName(home, lang)}{list.filter((p) => p.k === "sprite").map((p) => <span key="s">{tag((p as { is: string }).is)}</span>)}</h3>
       <div className="part-list">{list.map((p, i) => {
         switch (p.k) {
           case "sprite": return null;

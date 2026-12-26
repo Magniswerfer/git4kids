@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MAIN, findIn, momentAfter, stepsOf, text, utf8 } from "@git4kids/core";
 import { compare } from "@git4kids/core/compare";
-import { laneInfo } from "../src/desk.ts";
+import { laneInfo, save } from "../src/desk.ts";
 import { sayFacts } from "../src/words.ts";
 import { code, copyOf, later, make, together } from "./helpers.ts";
 
@@ -288,4 +288,32 @@ test("a file that gets a new name keeps its ending", () => {
   assert.deepEqual([...p.filesAt(MAIN).keys()], ["my game.py"]);
   press({ do: "file-name", lane: MAIN, name: "my game.py", to: "notes.txt" });
   assert.deepEqual([...p.filesAt(MAIN).keys()], ["notes.txt"]);
+});
+
+test("what comes back is not told as if it was made just now", () => {
+  const { p, read, write, press, say } = make("def hop():\n    jump = 1\n");
+  press({ do: "file-gone", lane: MAIN, name: "a.py" });
+  const hit = findIn(p, MAIN, "jump")[0];
+  press({ do: "again", lane: MAIN, change: hit.change!, thing: hit.thing! });
+  assert.equal(read(), "def hop():\n    jump = 1\n");
+  assert.equal(say().at(-1), "got the file a.py back");
+  assert.equal(sayFacts(stepsOf(p, MAIN).at(-1)!.facts, "da"), "fik filen a.py tilbage");
+  write(`${read()}hop()\n`, MAIN, 11 * 60_000);
+  write(read().replace("    jump = 1\n", ""), MAIN, 11 * 60_000);
+  assert.equal(say().at(-1), "deleted “jump = 1” in a.py");
+  const line = findIn(p, MAIN, "jump").find((h) => !h.still)!;
+  press({ do: "again", lane: MAIN, change: line.change!, thing: line.thing! });
+  assert.match(say().at(-1)!, /got “jump = 1” back in a\.py/);
+});
+
+test("a new file begins with nothing in it", () => {
+  const { p } = make();
+  const put = (t: string, base = p.view(MAIN).seen, who = "Ada") => save(p, MAIN, new Map([["b.py", utf8(t)]]), who, base, later());
+  put("");
+  const empty = p.view(MAIN).seen, now = () => text(p.filesAt(MAIN).get("b.py")!);
+  assert.equal(now(), "");
+  put("mine = 1", empty);
+  put("yours = 2\n", empty, "Bo");
+  assert.match(now(), /mine = 1/);
+  assert.match(now(), /yours = 2/);
 });

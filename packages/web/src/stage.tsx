@@ -21,7 +21,7 @@ export function Stage({ overview: o, readOnly, onState, onPhoto, onFiles }: Prop
   useEffect(() => { onState("saved"); }, [file?.name]);
   return (
     <div className="stage">
-      {many && <nav className="files" aria-label={t("addFile")}>
+      {many && <nav className="files" aria-label={t("files")}>
         {o.files.map((f) => <button type="button" key={f.name} aria-pressed={f === file} onClick={() => setName(f.name)}>{f.name}</button>)}
         {!readOnly && <Button look="quiet" icon="plus" aria-label={t("addFile")} title={t("addFile")} onClick={() => setAdding(true)} />}
       </nav>}
@@ -128,7 +128,7 @@ function NewFile({ id, lane, files, onClose, onMade }: { id: string; lane: strin
     let n = name.trim();
     if (!/\.\w+$/.test(n)) n += `.${other}`;
     if (files.some((f) => f.name.toLowerCase() === n.toLowerCase())) throw new Error("There is already a file with that name");
-    const r = await call<{ name?: string }>("PUT", `p/${id}/file?lane=${lane}&name=${encodeURIComponent(n)}`, new TextEncoder().encode("\n"));
+    const r = await call<{ name?: string }>("PUT", `p/${id}/file?lane=${lane}&name=${encodeURIComponent(n)}`, new Uint8Array());
     changed(`p/${id}`);
     onMade(r.name ?? n);
     onClose();
