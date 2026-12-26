@@ -214,7 +214,7 @@ export class State {
     const chain = new Set<string | null>([anchor]);
     while (i < list.length) {
       const e = this.nodes.get(list[i])!;
-      if (saw(c, e.placedBy) || e.placedBy.id === c.id || !chain.has(e.origin)) break;
+      if (saw(c, e.addedBy) || e.placedBy.id === c.id || !chain.has(e.origin)) break;
       chain.add(e.id);
       i++;
     }

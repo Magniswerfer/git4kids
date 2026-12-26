@@ -73,13 +73,16 @@ export const sameSeen = (a: Seen, b: Seen): boolean => {
 };
 export const within = (a: Seen, b: Seen): boolean => Object.keys(a).every((k) => (b[k] ?? 0) >= a[k]);
 
+/** What someone has in front of them once this change is made. */
+export const momentAfter = (c: Change): Seen => mergeSeen({ ...c.seen }, { [c.stream]: c.n });
+
 export interface View { changes: Change[]; off: Set<string>; seen: Seen }
 
 export type SaveResult =
   /** Kept. */
-  | { is: "saved"; change: Change; woven: boolean }
+  | { is: "saved"; change: Change; moment: Seen; woven: boolean }
   /** Nothing new in there. */
-  | { is: "same" }
+  | { is: "same"; moment: Seen }
   /** It is an older version, exactly. Nothing to keep that we do not already have. */
   | { is: "old"; moment: Seen };
 
@@ -377,7 +380,12 @@ export class Project {
   }
 
   private draft(lane: string, who: string, ops: Op[], seen: Seen, when: number): Change {
-    const stream = `${lane}~${this.device}`;
+    // A stream is one unbroken strand of work. If this work started from something older than
+    // the end of our strand (a second window, an old copy), it gets a strand of its own.
+    // So "seen up to number 7" can never claim a change that was not really in front of anyone.
+    const mine = `${lane}~${this.device}`;
+    let stream = mine;
+    for (let k = 1; (seen[stream] ?? 0) < (this.streams.get(stream)?.length ?? 0); k++) stream = `${mine}.${k}`;
     const n = (this.streams.get(stream)?.length ?? 0) + 1;
     return { id: `${stream}#${n}`, stream, n, at: this.top + 1, when, who, seen: { ...seen }, ops };
   }
@@ -413,7 +421,7 @@ export class Project {
     const next = this.readFiles(shown, files, opts.whole ?? false, mint, (b) => { const h = hashOf(b); if (!blobNow.has(h) && !this.store.hasBlob(h)) { blobNow.set(h, b); blobs.push(b); } return h; });
 
     let ops = diffThings(shown.things, next);
-    if (!ops.length) return { is: "same" };
+    if (!ops.length) return { is: "same", moment: from.seen };
     if (shown.made.size && touchesMade(ops, shown.made)) {
       ops = diffThings(lookRaw(State.play(from.changes, from.off)).things, next);
     }
@@ -451,7 +459,7 @@ export class Project {
       this.problems.push(`${name} was kept whole, because it could not be taken apart safely.`);
     }
     this.keep({ t: "change", c }, blobs);
-    return { is: "saved", change: c, woven: !atHead };
+    return { is: "saved", change: c, moment: momentAfter(c), woven: !atHead };
   }
 
   private saysTheSame(shown: Shown, name: string, bytes: Uint8Array, blob: (h: string) => Uint8Array): boolean {

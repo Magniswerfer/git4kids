@@ -387,6 +387,9 @@ scratchFormat.read = (name, bytes, to) => {
 
 // --------------------------------------------------------------------- tidying
 
+const layered = (targets: Thing[]): Thing[] => targets.filter((t) => t.kind === "sprite")
+  .map((t, i) => ({ t, l: Number(t.props["~p:layerOrder"] ?? 999), i })).sort((a, b) => a.l - b.l || a.i - b.i).map((x) => x.t);
+
 function tidyScratch(file: Thing, shown: Shown): void {
   const { things, state } = shown;
   const targets = kids(file, "targets").map((id) => at(things, id));
@@ -394,6 +397,10 @@ function tidyScratch(file: Thing, shown: Shown): void {
   if (!stage) return;
   const born = (id: string) => state.nodes.get(id)?.addedBy;
   const older = (a: string, b: string) => { const x = born(a), y = born(b); return x && y ? inOrder(x, y) : 0; };
+
+  // Two new sprites both on layer 2: count the layers again from the bottom.
+  layered(targets).forEach((t, i) => { t.props["~p:layerOrder"] = i + 1; });
+  stage.props["~p:layerOrder"] = 0;
 
   // Everyone calls their second sprite "Sprite2". Give the newer one the next free number.
   const spriteNames = new Set<string>();
@@ -589,8 +596,7 @@ function copyBlock(shown: Shown, id: string, salt: string): string {
 export function toProjectJson(file: Thing, things: Things): { json: J; assets: Map<string, string> } {
   const assets = new Map<string, string>();
   const targets = kids(file, "targets").map((id) => at(things, id));
-  const layers = targets.filter((t) => t.kind === "sprite").map((t, i) => ({ t, l: Number(t.props["~p:layerOrder"] ?? 999), i })).sort((a, b) => a.l - b.l || a.i - b.i);
-  const layer = new Map(layers.map((x, i) => [x.t.id, i + 1]));
+  const layer = new Map(layered(targets).map((t, i) => [t.id, i + 1]));
   const ops = new Set<string>();
   const json: J = {
     targets: targets.map((t) => writeTarget(t, things, layer.get(t.id) ?? 0, assets, ops)),
