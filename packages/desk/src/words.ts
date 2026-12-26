@@ -63,6 +63,7 @@ export function sayFact(f: Fact, lang: Lang): string {
         case "choose": return da ? "traf et valg" : "made a choice";
         case "room": return da ? "gav plads til begge idéer" : "made room for both ideas";
         case "bring": return da ? "hentede noget fra en idé" : "brought something over from an idea";
+        case "again": return da ? "fik noget tilbage" : "got something back";
         case "keep": return da ? `beholdt idéen ${q(d.name)}` : `kept the idea ${q(d.name)}`;
         case "off": return da ? "slukkede for en ændring" : "switched a change off";
         case "on": return da ? "tændte for en ændring igen" : "switched a change back on";

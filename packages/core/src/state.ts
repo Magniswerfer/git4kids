@@ -27,10 +27,13 @@ export interface Node {
   past: Map<string, Entry[]>;
   kids: Map<string, string[]>;
   dels: { by: Change; ids: string[] }[];
-  touched: Seen;
+  /** The latest work on it (or in it) by each person, in each strand. */
+  touched: Map<string, Change>;
   toucher?: Change;
   near?: [string, string];
 }
+
+export const laneOf = (stream: string): string => stream.slice(0, stream.indexOf("~"));
 
 /** Did the person who made `c` have `d` in front of them at the time? */
 export const saw = (c: Change, d: Change): boolean => (c.seen[d.stream] ?? 0) >= d.n;
@@ -50,6 +53,57 @@ export const byClock = (a: Change, b: Change): number => a.when - b.when || inOr
 export const elsewhere = (a: Change, b: Change): boolean => a.who !== b.who || computerOf(a) !== computerOf(b);
 const computerOf = (c: Change): string => c.stream.slice(c.stream.lastIndexOf("~") + 1).replace(/\.\d+$/, "");
 
+/**
+ * Which of two rivals goes last, seen from the lane somebody is looking at. What was tried in an idea
+ * is what the idea shows, whatever happens in the project meanwhile. And when the idea is kept, its
+ * work counts from that moment: what you saw in the idea is what you get.
+ */
+export class Order {
+  /** The lane that is looked at first, then what it is built on. */
+  private chain: string[];
+  private joins = new Map<string, { by: Change; with: Seen }[]>();
+  constructor(chain: string[] = []) { this.chain = chain; }
+
+  clear(): void { this.joins.clear(); }
+  joined(lane: string, by: Change, seen: Seen): void {
+    const all = this.joins.get(lane);
+    if (all) all.push({ by, with: seen });
+    else this.joins.set(lane, [{ by, with: seen }]);
+  }
+
+  /** What brought a change here: itself, or the moment its idea was kept. */
+  came(c: Change): Change {
+    const lane = laneOf(c.stream);
+    if (!this.joins.size || this.chain.includes(lane)) return c;
+    let first: Change | undefined;
+    for (const j of this.joins.get(lane) ?? []) if ((j.with[c.stream] ?? 0) >= c.n && (!first || inOrder(j.by, first) < 0)) first = j.by;
+    return first ? this.came(first) : c;
+  }
+
+  /** 0 for the lane that is looked at, 1 for the one it is built on, and so on. */
+  depth(c: Change): number {
+    const i = this.chain.indexOf(laneOf(this.came(c).stream));
+    return i < 0 ? this.chain.length : i;
+  }
+
+  private compare(a: Change, b: Change, how: (x: Change, y: Change) => number): number {
+    if (laneOf(a.stream) === laneOf(b.stream)) return how(a, b);
+    const x = this.came(a), y = this.came(b);
+    return this.depth(b) - this.depth(a) || (x.id === y.id ? how(a, b) : how(x, y));
+  }
+  /** Positive when `a` is the later one: by the clock. */
+  later(a: Change, b: Change): number { return this.compare(a, b, byClock); }
+  /** The same for what nobody is ever asked about: by the agreed order. */
+  after(a: Change, b: Change): number { return this.compare(a, b, inOrder); }
+
+  /** One person's own earlier thought about something, which their idea has gone beyond. */
+  outdone(old: Change, by: Change): boolean {
+    if (old.who !== by.who || laneOf(old.stream) === laneOf(by.stream)) return false;
+    const came = this.came(by);
+    return this.depth(by) < this.depth(old) || (came.id !== by.id && saw(came, old));
+  }
+}
+
 /** Keys starting with ~ are "just how it was left" (positions, scores): the latest simply wins. */
 export const isLoose = (key: string): boolean => key.charCodeAt(0) === 126;
 
@@ -59,22 +113,24 @@ export class State {
   renames: { by: Change; file: string; from: string; to: string; crossed: boolean }[] = [];
   private reach: Seen = {};
   off: Set<string>;
+  order: Order;
   last: Change | null = null;
   private saves: Change[] = [];
   private pairs = new Set<string>();
   private met = new Map<string, boolean>();
 
-  constructor(off: Set<string> = new Set()) {
+  constructor(off: Set<string> = new Set(), order = new Order()) {
     this.off = off;
+    this.order = order;
     const none: Change = { id: "", stream: "", n: 0, at: 0, when: 0, who: "", seen: {}, ops: [] };
     this.nodes.set(ROOT, {
       id: ROOT, kind: "project", parent: "", slot: "", origin: null, addedBy: none, placedBy: none, ghost: false,
-      now: new Map(), past: new Map(), kids: new Map(), dels: [], touched: {},
+      now: new Map(), past: new Map(), kids: new Map(), dels: [], touched: new Map(),
     });
   }
 
-  static play(changes: Change[], off: Set<string>): State {
-    const s = new State(off);
+  static play(changes: Change[], off: Set<string>, order?: Order): State {
+    const s = new State(off, order);
     for (const c of changes) s.apply(c);
     return s;
   }
@@ -130,7 +186,7 @@ export class State {
     }
     node = {
       id: op.id, kind: op.kind, parent: "", slot: "", origin: null, addedBy: c, placedBy: c, ghost,
-      now: new Map(), past: new Map(), kids: new Map(), dels: [], touched: {}, near: op.near,
+      now: new Map(), past: new Map(), kids: new Map(), dels: [], touched: new Map(), near: op.near,
     };
     this.nodes.set(op.id, node);
     for (const [k, val] of Object.entries(op.props)) {
@@ -164,7 +220,7 @@ export class State {
     for (let at = id, hops = 0; at && hops < 200; hops++) {
       const n = this.nodes.get(at);
       if (!n) return;
-      if ((n.touched[c.stream] ?? 0) < c.n) n.touched[c.stream] = c.n;
+      n.touched.set(`${c.stream} ${c.who}`, c);
       n.toucher = c;
       at = n.parent;
     }
@@ -277,10 +333,7 @@ export class State {
     for (const id of del.ids) {
       const n = this.nodes.get(id);
       if (!n) continue;
-      for (const s in n.touched) {
-        const t = n.touched[s];
-        if (t > (del.by.seen[s] ?? 0) && !(s === del.by.stream && t === del.by.n)) return true;
-      }
+      for (const t of n.touched.values()) if (t.id !== del.by.id && !saw(del.by, t) && !this.order.outdone(t, del.by)) return true;
     }
     return false;
   }

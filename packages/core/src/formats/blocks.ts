@@ -1,5 +1,5 @@
 // What all block languages share: keeping stacks of blocks legal when two people built on them.
-import { apart, byClock, elsewhere, inOrder } from "../state.ts";
+import { apart, elsewhere, inOrder } from "../state.ts";
 import type { Op, Thing } from "../types.ts";
 import type { Shown, Things } from "./format.ts";
 
@@ -64,7 +64,7 @@ export function settleSlot(shown: Shown, block: Thing, slot: string, loose?: { k
   type Rival = { id: string | null; say: string; by: ReturnType<typeof madeBy> };
   const rivals: Rival[] = list.map((id) => ({ id, say: sayBlock(shown.things, id), by: shown.state.nodes.get(id)?.placedBy }));
   if (looseValue !== null) rivals.push({ id: null, say: JSON.stringify(looseValue), by: node?.now.get(loose!.key)?.at(-1)?.by });
-  rivals.sort((a, b) => (a.by && b.by ? byClock(a.by, b.by) : 0));
+  rivals.sort((a, b) => (a.by && b.by ? shown.state.order.later(a.by, b.by) : 0));
   const different = rivals.filter((r, i) => rivals.findIndex((x) => x.say === r.say) === i);
   const now = different[different.length - 1];
   if (now.id) {

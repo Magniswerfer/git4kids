@@ -2,9 +2,10 @@
 // recognise ("Ada worked on Cat for ten minutes"), and says what happened as plain facts.
 // The facts are put into words, in Danish or English, by whoever shows them.
 import { State, apart, saw } from "./state.ts";
+import { same } from "./look.ts";
 import type { Node } from "./state.ts";
 import type { Page, Project, Star } from "./project.ts";
-import { MAIN, laneOf, momentAfter, whoSwitchedOff } from "./project.ts";
+import { MAIN, laneOf, momentAfter } from "./project.ts";
 import type { Change, Did, Json, Seen } from "./types.ts";
 import { ROOT } from "./types.ts";
 
@@ -34,6 +35,10 @@ export interface Step {
   off: "all" | "some" | null;
   /** Who switched it off. */
   offBy?: string;
+  /** Later steps that are all about something this one made: without this one, they are not on show either. */
+  holds?: string[];
+  /** It is on, but the step it was built on is switched off. */
+  under?: string;
 }
 
 export type Entry =
@@ -43,6 +48,8 @@ export type Entry =
 
 const PAUSE = 10 * 60_000;
 const LONGEST = 45 * 60_000;
+/** What was gone again before that was only typing. */
+const STOOD = 20_000;
 
 const joined = (a: Seen, b: Seen): Seen => {
   const out = { ...a };
@@ -91,12 +98,19 @@ function placesIn(state: State): (c: Change) => { at: string[]; around: string[]
 export function stepsOf(p: Project, lane: string): Step[] {
   const v = p.view(lane);
   const { state } = p.shown(lane);
-  const wordOn = whoSwitchedOff(v.changes);
+  const wordOn = new Map([...v.words].map(([id, by]) => [id, by[0]]));
   const all = withAll(p, lane);
   const places = placesIn(state);
   type Sitting = { step: Step; parts: Change[]; around: Set<string> };
   const out: Sitting[] = [];
   const open = new Map<string, Sitting>();
+  /** Takes away what was made in the same sitting, after it had been there for a while: told together, both would vanish. */
+  const takesBack = (c: Change, parts: Change[]): boolean => c.ops.some((op) => op.o === "del" && op.ids.some((id) => {
+    const n = all.nodes.get(id);
+    if (!n || (n.kind !== "line" && n.kind !== "block")) return !!n && n.kind !== "script";
+    if (!parts.includes(n.addedBy) || c.when - n.addedBy.when < STOOD) return false;
+    return n.kind === "block" ? !newest(n, "shadow") : (n.past.get("t") ?? []).some((e) => String(e.val).trim());
+  }));
   // A star, or something written down, is about what was there at that point. What comes after is something new.
   const marks: { when: number; who: string | null }[] = [...p.stars.values()].filter((s) => s.lane === lane && !s.removed).map((s) => ({ when: s.when, who: null }));
   for (const x of p.pages.values()) if (x.lane === lane && !x.removed && x.kind !== "tip" && x.kind !== "feedback") marks.push({ when: x.when, who: x.who });
@@ -111,7 +125,8 @@ export function stepsOf(p: Project, lane: string): Step[] {
       && (!at.length || at.some((x) => last.around.has(x)))
       && !marks.some((m) => m.when > last.step.end && m.when <= c.when && (m.who === null || m.who === c.who))
       // Somebody flipped its switch, or went back to before it: then it is finished.
-      && !last.parts.some((x) => { const w = wordOn.get(x.id); return !!w && w.did?.k !== "undo" && saw(c, w); });
+      && !last.parts.some((x) => { const w = wordOn.get(x.id); return !!w && w.did?.k !== "undo" && saw(c, w); })
+      && !takesBack(c, last.parts);
     if (fits) {
       last.parts.push(c);
       last.step.end = Math.max(last.step.end, c.when);
@@ -124,12 +139,16 @@ export function stepsOf(p: Project, lane: string): Step[] {
     if (!c.did && c !== v.changes[0]) open.set(key, now);
     else open.delete(key);
   }
-  for (const { step: s, parts } of out) {
-    const undone = (c: Change) => wordOn.get(c.id)?.did?.k === "undo";
+  // What was undone on the way is a step of its own, switched off: the switch of the rest must never put it back.
+  const undone = (c: Change) => wordOn.get(c.id)?.did?.k === "undo";
+  const apiece = out.flatMap(({ step, parts }) => {
     const real = parts.filter((c) => c.did?.k !== "room");
-    // What was undone on the way is not part of the step any more: its switch must never put that back.
-    const live = real.some((c) => !undone(c)) ? real.filter((c) => !undone(c)) : real;
-    const mine = parts.filter((c) => live.includes(c) || (c.did?.k === "room" && c.did.of.every((x) => live.some((l) => l.id === x))));
+    return [real.filter((c) => !undone(c)), real.filter(undone)].filter((x) => x.length).map((live) => ({
+      live, mine: parts.filter((c) => live.includes(c) || (c.did?.k === "room" && c.did.of.every((x) => live.some((l) => l.id === x)))),
+      step: { ...step, id: live[0].id, start: live[0].when, end: Math.max(...live.map((c) => c.when)) },
+    }));
+  });
+  for (const { step: s, live, mine } of apiece) {
     s.changes = mine.map((c) => c.id);
     const off = live.filter((c) => wordOn.has(c.id));
     s.off = off.length === 0 ? null : off.length === live.length ? "all" : "some";
@@ -139,19 +158,55 @@ export function stepsOf(p: Project, lane: string): Step[] {
     s.after = momentAfter(mine[mine.length - 1]);
     for (const c of mine) s.after = joined(s.after, momentAfter(c));
     s.before = { ...s.after };
-    for (const c of parts) if (c.n - 1 < (s.before[c.stream] ?? 0)) { if (c.n > 1) s.before[c.stream] = c.n - 1; else delete s.before[c.stream]; }
+    for (const c of mine) if (c.n - 1 < (s.before[c.stream] ?? 0)) { if (c.n > 1) s.before[c.stream] = c.n - 1; else delete s.before[c.stream]; }
   }
-  return out.map((x) => x.step).filter((s) => s.facts.length);
+  const steps = apiece.map((x) => x.step).filter((s) => s.facts.length).sort((a, b) => a.end - b.end);
+  hangTogether(p, lane, steps, all);
+  return steps;
+}
+
+/** Which steps are about something that another step made. A line in a function, a block in a sprite. */
+function hangTogether(p: Project, lane: string, steps: Step[], all: State): void {
+  const { changes, order } = p.view(lane), stepOf = new Map<string, Step>(), byId = new Map(changes.map((c) => [c.id, c]));
+  for (const s of steps) for (const c of s.changes) stepOf.set(c, s);
+  const madeIn = (n: Node): Step | undefined => stepOf.get(n.addedBy.id) ?? stepOf.get(order.came(n.addedBy).id);
+  const known = new Map<string, Set<Step>>();
+  /** The steps that made this thing, and everything it is in. */
+  const above = (id: string, hops = 0): Set<Step> => {
+    const have = known.get(id);
+    if (have) return have;
+    const n = all.nodes.get(id), out = new Set<Step>();
+    if (n && id !== ROOT && hops < 5000) { for (const s of above(n.parent, hops + 1)) out.add(s); const m = madeIn(n); if (m) out.add(m); }
+    known.set(id, out);
+    return out;
+  };
+  for (const s of steps) {
+    let on: Step[] | null = null;
+    for (const id of s.changes) for (const op of byId.get(id)?.ops ?? []) {
+      if (op.o !== "add" && op.o !== "set" && op.o !== "move" && op.o !== "del" && op.o !== "back") { if (op.o === "join" || op.o === "off" || op.o === "on") on = []; continue; }
+      for (const at of op.o === "add" ? [op.at.in] : op.o === "del" || op.o === "back" ? op.ids : [op.id]) {
+        const up = above(at);
+        on = on ? on.filter((x) => up.has(x)) : [...up].filter((x) => x !== s);
+      }
+      if (on && !on.length) break;
+    }
+    for (const x of on ?? []) {
+      (x.holds ??= []).push(s.id);
+      if (x.off === "all" && !s.off) s.under ??= x.id;
+    }
+  }
 }
 
 /** The project as if nothing was ever switched off: the logbook, and Find, still know what that was. */
-const kept = new WeakMap<State, State>();
+const kept = new WeakMap<State, { all: State; upto: number }>();
 function withAll(p: Project, lane: string): State {
   const v = p.view(lane), { state } = p.shown(lane);
   if (!v.off.size) return state;
-  let all = kept.get(state);
-  if (!all) kept.set(state, (all = State.play(v.changes, new Set())));
-  return all;
+  let have = kept.get(state);
+  if (!have) kept.set(state, (have = { all: State.play(v.changes, new Set()), upto: v.changes.length }));
+  // The project goes on growing at the end, and so does this.
+  for (; have.upto < v.changes.length; have.upto++) have.all.apply(v.changes[have.upto]);
+  return have.all;
 }
 
 /** Everything in a lane, oldest first: what the project noticed, and what people wrote. */
@@ -211,9 +266,10 @@ export function factsOf(state: State, changes: Change[], all: State = state, was
       // Undoing within the same sitting leaves nothing to tell.
       if ((c.did.k === "undo" || c.did.k === "redo") && c.did.of.every((x) => changes.some((y) => y.id === x))) continue;
       did.push({ k: "did", did: c.did });
-      if (c.did.k !== "bring") continue;
+      if (c.did.k !== "bring" && c.did.k !== "again") continue;
     }
     for (const op of c.ops) {
+      if ((op.o === "set" || op.o === "del") && op.tidy) continue;
       if (op.o === "add") { if (gone.has(op.id)) gone.delete(op.id); else added.add(op.id); }
       else if (op.o === "del") for (const id of op.ids) { if (added.has(id)) added.delete(id); else gone.add(id); }
       else if (op.o === "move") moved.add(op.id);
@@ -286,16 +342,34 @@ export function factsOf(state: State, changes: Change[], all: State = state, was
 
 // ------------------------------------------------------------ finding things
 
-export interface Hit { step: string; when: number; who: string; text: string; in: string; still: boolean }
+export interface Hit {
+  step: string;
+  when: number;
+  who: string;
+  text: string;
+  in: string;
+  still: boolean;
+  /** How to get it back: this thing, as it was after this change. */
+  change?: string;
+  thing?: string;
+  /** Or this page, as it was at that time. */
+  page?: string;
+  at?: number;
+}
 
 /** Looks through everything that was ever there, including what has been taken away since. */
 export function findIn(p: Project, lane: string, words: string): Hit[] {
   const want = words.trim().toLowerCase();
   if (!want) return [];
-  const { things, state: now } = p.shown(lane), state = withAll(p, lane);
+  const { things, state: now } = p.shown(lane), state = withAll(p, lane), { order } = p.view(lane);
   const stepOf = new Map<string, string>();
   for (const s of stepsOf(p, lane)) for (const c of s.changes) stepOf.set(c, s.id);
   const hits: Hit[] = [];
+  /** Is that what it says now? Or is it woven together with what somebody else wrote in the same line? */
+  const shows = (id: string, key: string, val: Json, by: Change): boolean => {
+    const says = things.get(id)?.props[key], rivals = now.nodes.get(id)?.now.get(key) ?? [];
+    return says !== undefined && (same(says, val) || (rivals.some((e) => e.by.id === by.id) && !rivals.some((e) => same(e.val, says))));
+  };
   for (const n of state.nodes.values()) {
     if (n.id === ROOT) continue;
     for (const [key, past] of n.past) {
@@ -303,11 +377,17 @@ export function findIn(p: Project, lane: string, words: string): Hit[] {
       for (const e of past) {
         const t = sayValue(state, e.val);
         if (!t || !t.toLowerCase().includes(want)) continue;
-        hits.push({ step: stepOf.get(e.by.id) ?? e.by.id, when: e.by.when, who: e.by.who, text: t, in: nameOf(homeOf(state, n.id)), still: things.has(n.id) && now.nodes.get(n.id)?.now.get(key)?.at(-1)?.by.id === e.by.id });
+        hits.push({ step: stepOf.get(e.by.id) ?? stepOf.get(order.came(e.by).id) ?? "", when: e.by.when, who: e.by.who, text: t, in: nameOf(homeOf(state, n.id)), still: shows(n.id, key, e.val, e.by), change: e.by.id, thing: n.id });
       }
     }
   }
-  for (const page of p.pages.values()) if (!page.removed && `${page.text ?? ""} ${page.ask ?? ""}`.toLowerCase().includes(want)) hits.push({ step: page.id, when: page.when, who: page.who, text: page.text ?? "", in: "", still: true });
+  for (const [id, all] of p.versions) {
+    const page = p.pages.get(id)!, says = (x: Page) => `${x.text ?? ""} ${x.ask ?? ""}`.toLowerCase().includes(want);
+    if (page.lane !== lane) continue;
+    if (!page.removed && says(page)) { hits.push({ step: id, when: page.when, who: page.who, text: page.text ?? "", in: "", still: true, page: id }); continue; }
+    const old = [...all].reverse().find((x) => !x.page.removed && says(x.page));
+    if (old) hits.push({ step: page.removed ? "" : id, when: page.when, who: page.who, text: old.page.text ?? "", in: "", still: false, page: id, at: old.at });
+  }
   return hits.sort((a, b) => b.when - a.when).slice(0, 200);
 }
 

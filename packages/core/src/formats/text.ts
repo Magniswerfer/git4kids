@@ -1,7 +1,7 @@
 // Code and other text: every line is a thing with its own identity.
 import { text, textOrNull, utf8 } from "../bytes.ts";
 import { lineUp, lineUpSimilar } from "../lineup.ts";
-import { apart, byClock, elsewhere } from "../state.ts";
+import { apart, elsewhere } from "../state.ts";
 import type { Thing } from "../types.ts";
 import { alike } from "../weave.ts";
 import type { Format, ReadTo, Shown } from "./format.ts";
@@ -184,7 +184,7 @@ function settleTwice(file: Thing, shown: Shown): void {
       continue;
     }
     // The newest is used, the other one waits.
-    const [ca, cb] = [by(ids[first]), by(ids[k])], now = byClock(ca, cb) < 0 ? 1 : 0;
+    const [ca, cb] = [by(ids[first]), by(ids[k])], now = shown.state.order.later(ca, cb) < 0 ? 1 : 0;
     (now ? idsA : idsB).forEach((i) => { hide.add(i); shown.waiting.add(i); });
     shown.clashes.push([ids[first], ids[k]]);
     if (now) found.set(key, k);

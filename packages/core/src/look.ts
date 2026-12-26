@@ -1,7 +1,7 @@
 // From the pile to something you can look at: a tree of things, plus any open choices.
 import { hashOf } from "./bytes.ts";
 import type { Entry, Node } from "./state.ts";
-import { State, apart, byClock, isLoose, saw } from "./state.ts";
+import { State, apart, isLoose, saw } from "./state.ts";
 import type { Change, Choice, Json, Note, Op, Thing } from "./types.ts";
 import { ROOT } from "./types.ts";
 import { weaveLine } from "./weave.ts";
@@ -83,8 +83,10 @@ function withRenames(node: Node, entries: Entry[], raw: Raw): Entry[] {
 
 function decide(node: Node, key: string, entries: Entry[], raw: Raw): Json {
   if (key === "t" && node.kind === "line") entries = withRenames(node, entries, raw);
+  if (entries.length === 1) return entries[0].val;
+  entries = [...entries].sort((a, b) => raw.state.order.after(a.by, b.by));
   const last = entries[entries.length - 1];
-  if (entries.length === 1 || isLoose(key)) return last.val;
+  if (isLoose(key)) return last.val;
   const different: Entry[] = [];
   for (const e of entries) {
     const twin = different.findIndex((d) => same(d.val, e.val));
@@ -101,7 +103,7 @@ function decide(node: Node, key: string, entries: Entry[], raw: Raw): Json {
   if (woven !== undefined) return woven;
   if (key === "name") return last.val;
 
-  const real = different.filter((e) => !same(e.val, before)).sort((a, b) => byClock(a.by, b.by));
+  const real = different.filter((e) => !same(e.val, before)).sort((a, b) => raw.state.order.later(a.by, b.by));
   if (real.length === 1) return real[0].val;
   // The same person on two computers: what they did last is what they want.
   if (new Set(real.map((e) => e.by.who)).size === 1) return real[real.length - 1].val;
@@ -227,8 +229,10 @@ function inItsPlace(state: State, del: { by: Change; ids: string[] }): string[] 
     return !!n && !n.ghost && n.addedBy.who === del.by.who && n.addedBy.stream === del.by.stream && Math.abs(n.addedBy.n - del.by.n) <= 40 && !del.ids.includes(n.id);
   };
   const out: string[] = [];
-  for (let i = list.indexOf(first.id) - 1; mine(list[i]); i--) out.unshift(list[i]);
-  for (let i = list.indexOf(last.id) + 1; mine(list[i]); i++) out.push(list[i]);
+  // What is switched off is not there: look past it.
+  const step = (i: number, by: number): number => { for (i += by; list[i] !== undefined && state.nodes.get(list[i])!.ghost; i += by); return i; };
+  for (let i = step(list.indexOf(first.id), -1); mine(list[i]); i = step(i, -1)) out.unshift(list[i]);
+  for (let i = step(list.indexOf(last.id), 1); mine(list[i]); i = step(i, 1)) out.push(list[i]);
   return out;
 }
 

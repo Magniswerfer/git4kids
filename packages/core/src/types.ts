@@ -35,9 +35,10 @@ export interface Spot {
 
 export type Op =
   | { o: "add"; id: string; kind: string; at: Spot; props: Record<string, Json>; near?: [string, string] }
-  | { o: "set"; id: string; key: string; to: Json }
+  /** `tidy`: the system did this along the way; nobody should be told that a person did. */
+  | { o: "set"; id: string; key: string; to: Json; tidy?: true }
   | { o: "move"; id: string; at: Spot }
-  | { o: "del"; ids: string[] }
+  | { o: "del"; ids: string[]; tidy?: true }
   | { o: "back"; ids: string[] }
   | { o: "rename"; file: string; from: string; to: string }
   /** Somebody had these two side by side and saved them like that: not two ideas for one place after all. */
@@ -71,6 +72,8 @@ export type Did =
   | { k: "back"; to: number }
   | { k: "choose"; choice: string; what: string }
   | { k: "bring"; from: string }
+  /** Got something back that was gone. */
+  | { k: "again" }
   | { k: "keep"; lane: string; name: string }
   | { k: "off" | "on"; of: string[] }
   /** Goes with the save just before it: what was waiting for a choice has a place of its own again. */

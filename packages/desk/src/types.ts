@@ -71,6 +71,8 @@ export type Act =
   | { do: "unstar"; star: string }
   | { do: "page"; page: Omit<Page, "id" | "when" | "who" | "blob"> & { id?: string }; data?: string }
   | { do: "page-gone"; page: string }
+  | { do: "page-back"; page: string; at: number }
+  | { do: "again"; lane: string; change: string; thing: string }
   | { do: "info"; info: Partial<Pick<Info, "name" | "color" | "chapters">> }
   | { do: "file-gone"; lane: string; name: string }
   | { do: "file-name"; lane: string; name: string; to: string };

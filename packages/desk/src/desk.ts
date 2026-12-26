@@ -48,7 +48,7 @@ export function overview(p: Project, lane: string, who: string): Overview {
     lanes: [...p.lanes.keys()].map((l) => laneInfo(p, l)).sort((a, b) => (a.id === MAIN ? -1 : b.id === MAIN ? 1 : a.when - b.when)),
     moment: view.seen,
     files: filesOf(shown),
-    canUndo: !!p.latestBy(lane, who),
+    canUndo: p.canUndo(lane, who),
     canRedo: !!p.undone(lane, who),
     choices: ownChoices(p, lane).filter((c) => !c.small).length,
     small: ownChoices(p, lane).filter((c) => c.small).length,
@@ -200,14 +200,23 @@ export function act(p: Project, who: string, a: Act, when = Date.now()): { lane?
       if (data && data.length > 60_000_000) throw new Oops("That is too big for a page", 413);
       // Whoever wrote a page keeps being the one who wrote it, and nobody puts words in a teacher's or a friend's mouth.
       if (old && (old.kind === "tip" || old.kind === "feedback") && old.who !== who && a.page.text !== undefined && a.page.text !== old.text) throw new Oops("Only the one who wrote it can change it", 403);
-      const page = p.addPage({ ...old, ...a.page, who: old?.who ?? who, when: old?.when ?? when, moment: old ? old.moment : a.page.moment ?? p.view(a.page.lane).seen }, data);
+      const page = p.addPage({ ...old, ...a.page, who: old?.who ?? who, when: old?.when ?? when, moment: old ? old.moment : a.page.moment ?? p.view(a.page.lane).seen }, data, who);
       return { page: page.id };
     }
-    case "page-gone": { const g = p.pages.get(a.page); if (g) p.addPage({ ...g, removed: true }); return {}; }
+    case "page-gone": p.removePage(who, a.page); return {};
+    case "page-back": {
+      const now = p.pages.get(a.page), then = p.versions.get(a.page)?.find((v) => v.at === a.at);
+      if (!now || !then) throw new Oops("That page is not here", 404);
+      if ((now.kind === "tip" || now.kind === "feedback") && now.who !== who && then.page.text !== now.text) throw new Oops("Only the one who wrote it can change it", 403);
+      p.pageAgain(who, a.page, a.at);
+      return { page: a.page };
+    }
+    case "again": p.again(a.lane, who, a.change, a.thing, when); return {};
     case "info": p.setInfo(who, { ...p.info, ...a.info, name: a.info.name === undefined ? p.info.name : clean(a.info.name) || p.info.name }); return {};
     case "file-gone": { p.save(a.lane, without(p.filesAt(a.lane), a.name), { who, base: p.view(a.lane).seen, whole: true, when }); return {}; }
     case "file-name": {
-      const files = p.filesAt(a.lane), to = safeName(a.to);
+      // "my game" means "my game.py": without its ending no program knows what it is any more.
+      const files = p.filesAt(a.lane), end = /\.[^.\/]+$/.exec(a.name)?.[0] ?? "", to = safeName(/\.[a-z0-9]{1,8}$/i.test(a.to.trim()) ? a.to : `${a.to.trim()}${end}`);
       if (files.has(to)) throw new Oops("There is already a file with that name", 409);
       p.save(a.lane, new Map([...files].map(([n, b]) => [n === a.name ? to : n, b])), { who, base: p.view(a.lane).seen, whole: true, when });
       return {};

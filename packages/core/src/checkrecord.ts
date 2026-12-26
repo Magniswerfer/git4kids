@@ -39,7 +39,7 @@ export function goodRecord(line: string): boolean {
   }
   if (!isInt(r.at) || !isStr(r.by, 200)) return false;
   if (r.t === "lane") return isObj(r.lane) && isStr(r.lane.id, 60) && /^[\w-]+$/.test(r.lane.id) && isStr(r.lane.name, 200) && isStr(r.lane.who, 100) && isStr(r.lane.is, 10) && (r.lane.on === undefined || (isStr(r.lane.on, 60) && r.lane.on !== r.lane.id));
-  if (r.t === "page") return isObj(r.page) && isStr(r.page.id, 60) && isStr(r.page.kind, 20) && isStr(r.page.who, 100) && isStr(r.page.lane, 60) && Number.isFinite(r.page.when) && (r.page.text === undefined || isStr(r.page.text, 200_000)) && (r.page.blob === undefined || /^[0-9a-f]{64}$/.test(String(r.page.blob))) && (r.page.moment === undefined || isSeen(r.page.moment));
+  if (r.t === "page") return (r.who === undefined || isStr(r.who, 100)) && (r.back === undefined || isInt(r.back)) && isObj(r.page) && isStr(r.page.id, 60) && isStr(r.page.kind, 20) && isStr(r.page.who, 100) && isStr(r.page.lane, 60) && Number.isFinite(r.page.when) && (r.page.text === undefined || isStr(r.page.text, 200_000)) && (r.page.blob === undefined || /^[0-9a-f]{64}$/.test(String(r.page.blob))) && (r.page.moment === undefined || isSeen(r.page.moment));
   if (r.t === "star") return isObj(r.star) && isStr(r.star.id, 60) && isStr(r.star.name, 200) && isStr(r.star.lane, 60) && isStr(r.star.who, 100) && isSeen(r.star.moment) && Number.isFinite(r.star.when);
   if (r.t === "info") return isObj(r.info) && isStr(r.info.id, 64) && isStr(r.info.name, 200) && isStr(r.info.kind, 30) && isStr(r.info.color, 30) && Array.isArray(r.info.chapters) && r.info.chapters.length <= 100 && r.info.chapters.every((c) => isObj(c) && isStr(c.id, 60) && isStr(c.name, 200));
   return false;

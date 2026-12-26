@@ -1,24 +1,11 @@
 // Taking things back, the way a kid does it: Undo, the switches, Go back, and all of them mixed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAIN, MemoryStore, Project, findIn, stepsOf, text, utf8 } from "@git4kids/core";
+import { MAIN, findIn } from "@git4kids/core";
 import type { Seen } from "@git4kids/core";
-import { act, laneInfo } from "../src/desk.ts";
+import { laneInfo } from "../src/desk.ts";
 import { sayFacts } from "../src/words.ts";
-
-const code = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
-let now = Date.parse("2026-01-05T09:00:00Z");
-const later = (ms = 1000) => (now += ms);
-
-function make(start = code) {
-  const p = Project.create(new MemoryStore(), "dev0", "Ada", { id: "x", name: "T", kind: "code", color: "" }, new Map([["a.py", utf8(start)]]), later());
-  const read = (lane = MAIN) => text(p.filesAt(lane).get("a.py")!);
-  const write = (t: string, lane = MAIN) => p.save(lane, new Map([["a.py", utf8(t)]]), { who: "Ada", base: p.view(lane).seen, when: later() });
-  const press = (a: Parameters<typeof act>[2]) => act(p, "Ada", a, later());
-  const steps = (lane = MAIN) => stepsOf(p, lane);
-  const say = (lane = MAIN) => steps(lane).map((s) => `${s.off ? `(${s.off}) ` : ""}${sayFacts(s.facts, "en")}`);
-  return { p, read, write, press, steps, say };
-}
+import { code, make } from "./helpers.ts";
 
 test("Undo after Go back brings back exactly what Go back took", () => {
   const { p, read, write, press } = make();
@@ -58,7 +45,7 @@ test("something undone on the way never comes back with the step's switch", () =
   write("one\neleven\n");
   press({ do: "undo", lane: MAIN });
   assert.equal(read(), good);
-  assert.deepEqual(say(), ["made the file a.py", "wrote eleven in a.py"]);
+  assert.deepEqual(say(), ["made the file a.py", "wrote eleven in a.py", "(all) deleted 9 lines in a.py"], "it has a switch of its own");
   press({ do: "off", lane: MAIN, changes: steps()[1].changes });
   assert.equal(read(), code);
   press({ do: "on", lane: MAIN, changes: steps()[1].changes });
