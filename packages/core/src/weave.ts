@@ -51,6 +51,10 @@ function changedRange<T>(o: T[], x: T[]): { from: number; to: number; now: T[] }
 export function weaveLine(base: string, a: string, b: string): string | null {
   if (a === b || b === base) return a;
   if (a === base) return b;
+  // One enormous line is data, not something a person typed: never guess inside it.
+  if (Math.max(base.length, a.length, b.length) > 400) return null;
+  // Both moved brackets around: every word would be kept, but it could come to mean something else.
+  if (movesBrackets(base, a) && movesBrackets(base, b)) return null;
   const out = weaveLists(words(base), words(a), words(b), (o, x, y, left) => {
     if (o.length) return null;
     const depth = left.reduce((d, w) => d + ("([{".includes(w) ? 1 : ")]}".includes(w) ? -1 : 0), 0);
@@ -62,6 +66,27 @@ export function weaveLine(base: string, a: string, b: string): string | null {
     return null;
   });
   return out ? out.join("") : null;
+}
+
+/** Did this edit add or remove a lone bracket somewhere, rather than whole (pairs)? */
+function movesBrackets(from: string, to: string): boolean {
+  const a = words(from), b = words(to);
+  const pairs = [...lineUp(a, b), [a.length, b.length]];
+  let i = 0, j = 0;
+  const lone = (list: string[]) => {
+    let open = 0;
+    for (const w of list) {
+      if ("([{".includes(w)) open++;
+      else if (")]}".includes(w) && --open < 0) return true;
+    }
+    return open !== 0;
+  };
+  for (const [x, y] of pairs) {
+    if (lone(a.slice(i, x)) || lone(b.slice(j, y))) return true;
+    i = x + 1;
+    j = y + 1;
+  }
+  return false;
 }
 
 /** How alike two lines are, 0..1, with most of the weight on names and numbers. */

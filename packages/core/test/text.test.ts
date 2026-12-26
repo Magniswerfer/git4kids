@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { weaveLine } from "../src/weave.ts";
 import { test } from "node:test";
 import { MAIN } from "../src/index.ts";
 import { both, copyTo, files, read, start, tick, together } from "./helpers.ts";
@@ -210,4 +211,12 @@ test("two equal lines that somebody has seen and kept are never tidied away late
   p.save(MAIN, files({ "a.py": twice.replace("speed = 2\n", "") }), { who: "Ada", when: tick() });
   assert.equal(read(p, "a.py"), twice.replace("speed = 2\n", ""));
   assert.deepEqual(p.problems, []);
+});
+
+test("one line is only woven together when the meaning is safe", () => {
+  assert.equal(weaveLine("move(x, 10)", "move(x, 20)", "move(x + 1, 10)"), "move(x + 1, 20)");
+  assert.equal(weaveLine("move(x, 10)", "move(abs(x), 10)", "move(x, 20)"), "move(abs(x), 20)", "one of them may wrap things");
+  assert.equal(weaveLine("f(a)", "f(g(a))", "f(a(b))"), null, "both changing the brackets is for people");
+  const long = JSON.stringify(Array.from({ length: 200 }, (_, i) => i));
+  assert.equal(weaveLine(long, long.replace("5,", "55,"), long.replace("90,", "99,")), null, "data on one line is not guessed at");
 });
