@@ -113,17 +113,17 @@ function decide(node: Node, key: string, entries: Entry[], raw: Raw): Json {
     before: before ?? null,
     options: real.map((e) => ({ value: e.val, who: e.by.who, change: e.by.id, when: e.by.when })),
     now: real.length - 1,
-    ...(real.every((e) => isSmall(node.kind, key, before, e.val)) ? { small: true as const } : {}),
+    ...(real.every((e) => isSmall(node.kind, key, real[0].val, e.val)) ? { small: true as const } : {}),
     picks: real.map((e) => [{ o: "set", id: node.id, key, to: e.val }]),
   });
   return real[real.length - 1].val;
 }
 
 /** 10 became 12 for one and 15 for the other. The newest is as good a guess as any, and easy to change. */
-function isSmall(kind: string, key: string, before: Json | undefined, val: Json): boolean {
+function isSmall(kind: string, key: string, first: Json, val: Json): boolean {
   if (kind === "line") {
-    const plain = (s: Json | undefined) => String(s ?? "").replace(/(?<![\p{L}_])-?\d+(\.\d+)?|\b(True|False|true|false)\b/gu, "#");
-    return key === "t" && before !== undefined && plain(before) === plain(val);
+    const plain = (s: Json) => String(s ?? "").replace(/(?<![\p{L}_])-?\d+(\.\d+)?|\b(True|False|true|false)\b/gu, "#");
+    return key === "t" && plain(first) === plain(val);
   }
   if (kind !== "block") return typeof val !== "string" && typeof val !== "object";
   if (/^[fm]:/.test(key)) return !(typeof val === "string" && (/\s/.test(val) || val.length > 24));

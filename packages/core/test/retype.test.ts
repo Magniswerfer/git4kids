@@ -59,3 +59,17 @@ test("one keeps working on a line, the other writes two others instead: taking t
   p.choose(MAIN, "Ada", q.id, q.options.findIndex((o) => o.who === "Ada"), tick());
   assert.equal(read(p, "a.py"), code.replace(line, "print(\"Hello\", name, 5)"));
 });
+
+test("two lines that only differ by a number are just mentioned, whatever the line was before", () => {
+  const { p, c } = team();
+  p.save(MAIN, files({ "a.py": code.replace("score = 0", "points = 10") }), { who: "Ada", when: tick() });
+  c.save(MAIN, files({ "a.py": code.replace("score = 0", "points = 25") }), { who: "Bo", when: tick() });
+  together(p, c);
+  assert.ok(read(p, "a.py").includes("points = 25"));
+  assert.deepEqual(p.choices(MAIN).map((x) => x.small), [true]);
+  const { p: q, c: d } = team();
+  q.save(MAIN, files({ "a.py": code.replace("score = 0", "points = 10") }), { who: "Ada", when: tick() });
+  d.save(MAIN, files({ "a.py": code.replace("score = 0", "lives = 10") }), { who: "Bo", when: tick() });
+  together(q, d);
+  assert.deepEqual(q.choices(MAIN).map((x) => x.small), [undefined], "different words are worth a look");
+});
