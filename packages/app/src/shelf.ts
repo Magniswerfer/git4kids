@@ -72,6 +72,7 @@ export class Shelf {
     this.projects.set(id, p);
     if (dir) this.folders.set(id, new Map([[MAIN, new Folder(p, MAIN, { dir, bases: [], at: null, files: {} })]]));
     this.openFolders();
+    this.keepNotes();
     this.tell({ project: id, what: "new" });
     return p;
   }
@@ -227,6 +228,7 @@ export class Shelf {
     const p = this.create(who, name, "code", "", new Map(), [], path.resolve(dir));
     const f = this.folders.get(p.info.id)!.get(MAIN)!;
     f.pull(who, Date.now() + 10_000);
+    this.keepNotes();
     const files = p.filesAt(MAIN);
     const kinds = [...files].map(([n, b]) => formatKind(n, b));
     p.setInfo(who, { ...p.info, kind: kinds.includes("scratch") ? "scratch" : kinds.some((k) => k.startsWith("blockly")) ? "blocks" : [...files.keys()].some((n) => /\.html?$/i.test(n)) ? "web" : "code", color: colorFor(p.info.id) });

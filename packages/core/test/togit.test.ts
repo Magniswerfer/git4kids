@@ -32,7 +32,6 @@ test("a project becomes a Git repository that Git is happy with", { skip: !git &
     }
     const run = (...a: string[]) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     run("fsck", "--full", "--strict");
-    run("add", "-A");
     assert.equal(run("status", "--porcelain"), "", "the files on disk are exactly the last commit");
     assert.equal(run("show", "main:a.py"), "zero\none!\ntwo\nfly\n");
     assert.equal(run("show", "main:pics/map.txt"), "x\n");

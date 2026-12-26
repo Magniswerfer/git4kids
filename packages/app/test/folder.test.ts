@@ -199,3 +199,21 @@ test("a project carried to a friend on a USB stick and back again", () => {
   a.shelf.take(new Uint8Array(pack(b.shelf)));
   assert.equal(say(p, "a.py"), "ADA\none\ntwo\nthree\nBO\n");
 });
+
+test("a folder that was there already becomes a project, and still is one next time", () => {
+  const { shelf, home, dir } = computer();
+  const mine = path.join(dir, "homework");
+  fs.mkdirSync(path.join(mine, "node_modules"), { recursive: true });
+  fs.writeFileSync(path.join(mine, "node_modules", "junk.js"), "x");
+  fs.writeFileSync(path.join(mine, "index.html"), "<h1>hi</h1>\n");
+  const id = shelf.adopt("Ada", mine).info.id;
+  shelf.close();
+  const again = new Shelf(home);
+  fs.writeFileSync(path.join(mine, "index.html"), "<h1>hello</h1>\n");
+  again.takeIn(id, true);
+  assert.equal(again.projects.size, 1);
+  assert.deepEqual([...again.get(id)!.filesAt(MAIN).keys()], ["index.html"]);
+  assert.equal(say(again.get(id)!, "index.html"), "<h1>hello</h1>\n");
+  assert.deepEqual(fs.readdirSync(home.projects), []);
+  assert.equal(again.adopt("Ada", mine).info.id, id, "adopting it twice is the same project");
+});

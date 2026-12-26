@@ -106,8 +106,30 @@ export function toGit(p: Project, words: GitWords): Map<string, Uint8Array> {
   }
   out.set(".git/HEAD", utf8("ref: refs/heads/main\n"));
   out.set(".git/config", utf8("[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n"));
-  for (const [n, b] of p.filesAt(MAIN)) out.set(n, b);
+  const now = p.filesAt(MAIN);
+  for (const [n, b] of now) out.set(n, b);
+  out.set(".git/index", indexOf([...now].map(([n, b]) => [n, b.length, put("blob", b)])));
   return out;
+}
+
+/** Git's list of what is in the folder, so that a fresh copy counts as unchanged. */
+function indexOf(files: [string, number, string][]): Uint8Array {
+  const rows = files.map(([name, size, id]) => ({ name: Buffer.from(name), size, id })).sort((a, b) => Buffer.compare(a.name, b.name));
+  const head = Buffer.alloc(12);
+  head.write("DIRC");
+  head.writeUInt32BE(2, 4);
+  head.writeUInt32BE(rows.length, 8);
+  const body = rows.map(({ name, size, id }) => {
+    const row = Buffer.alloc(Math.ceil((62 + name.length + 1) / 8) * 8);
+    row.writeUInt32BE(0o100644, 24);
+    row.writeUInt32BE(size, 36);
+    row.write(id, 40, "hex");
+    row.writeUInt16BE(Math.min(name.length, 0xfff), 60);
+    name.copy(row, 62);
+    return row;
+  });
+  const all = Buffer.concat([head, ...body]);
+  return Buffer.concat([all, createHash("sha1").update(all).digest()]);
 }
 
 const sameFiles = (a: Files, b: Files): boolean => a.size === b.size && [...a].every(([n, x]) => b.has(n) && hashOf(b.get(n)!) === hashOf(x));
