@@ -77,8 +77,8 @@ function CodeStage({ overview: o, file: f, readOnly, onState }: { overview: Over
         {page !== null && <Button onClick={() => setPage(null)}>{t("stopGame")}</Button>}
         <span className="space" />
         <Button look="quiet" aria-pressed={who} onClick={() => setWho(!who)}>{t("whoWrote")}</Button>
-        {!readOnly && <Button look="quiet" icon="draw" aria-label={t("rename")} title={t("rename")} onClick={() => setName(f.name)} />}
-        {!readOnly && <Button look="quiet" icon="close" aria-label={t("removeFile")} title={t("removeFile")} onClick={() => setSure(true)} />}
+        {!readOnly && <Button look="quiet" className="slim" icon="draw" aria-label={t("rename")} onClick={() => setName(f.name)}>{t("rename")}</Button>}
+        {!readOnly && <Button look="quiet" className="slim" icon="close" aria-label={t("removeFile")} onClick={() => setSure(true)}>{t("removeFile")}</Button>}
       </div>
       <Trouble error={error} />
       <div className={`split ${page !== null ? "two" : ""}`}>
