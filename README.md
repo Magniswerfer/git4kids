@@ -41,15 +41,15 @@ How it works underneath: [docs/how-it-works.md](docs/how-it-works.md).
 | Scratch, 2 kids, both online | 5,999 | 0.08 | 99.98% | 1.00 |
 | Scratch, 2 kids, offline until the end | 5,999 | 0.08 | 99.98% | 1.00 |
 | Scratch, 3 kids, offline until the end | 8,999 | 0.56 | 99.89% | 1.11 |
-| Scratch, 2 kids, USB stick once a week | 5,999 | 2.17 | 99.57% | 4.00 |
+| Scratch, 2 kids, USB stick once a week | 5,999 | 2.08 | 99.58% | 4.00 |
 | Scratch, 2 kids, always in each other's way | 5,999 | 2.75 | 99.45% | 5.67 |
 | Python, 2 kids, both online | 5,930 | 0.00 | 100.00% | 0.00 |
 | Python, 2 kids, offline until the end | 5,901 | 0.50 | 99.90% | 0.08 |
-| Python, 3 kids, offline until the end | 8,878 | 1.00 | 99.80% | 0.33 |
-| Python, 2 kids, USB stick once a week | 5,925 | 3.58 | 99.27% | 1.50 |
-| Python, 2 kids, always in each other's way | 5,926 | 2.17 | 99.56% | 2.25 |
+| Python, 3 kids, offline until the end | 8,865 | 0.78 | 99.84% | 0.33 |
+| Python, 2 kids, USB stick once a week | 5,929 | 4.50 | 99.09% | 1.67 |
+| Python, 2 kids, always in each other's way | 5,925 | 2.42 | 99.51% | 2.42 |
 
-That is six teams of each kind. Kids who are online or meet up after each session are asked about once a month or less. A week apart with only a USB stick, or always working on the very same script, gives two to four questions a month. None of them stop anybody.
+That is six teams of each kind. Kids who are online, or put their work together after each session, are asked less than once a month. A week apart with only a USB stick, or always working on the very same script, gives two to five questions a month. None of them stop anybody.
 
 "Asked" is places where two people wanted different things and somebody can pick, whenever they like. "Mentioned" is a small difference, such as 10 steps or 15, that is only noted. The simulator also checks after each month that nothing anybody made has vanished and that every computer shows the same project.
 
