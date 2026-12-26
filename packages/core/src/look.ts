@@ -113,9 +113,23 @@ function decide(node: Node, key: string, entries: Entry[], raw: Raw): Json {
     before: before ?? null,
     options: real.map((e) => ({ value: e.val, who: e.by.who, change: e.by.id, when: e.by.when })),
     now: real.length - 1,
+    ...(real.every((e) => isSmall(node.kind, key, before, e.val)) ? { small: true as const } : {}),
     picks: real.map((e) => [{ o: "set", id: node.id, key, to: e.val }]),
   });
   return real[real.length - 1].val;
+}
+
+/** 10 became 12 for one and 15 for the other. The newest is as good a guess as any, and easy to change. */
+function isSmall(kind: string, key: string, before: Json | undefined, val: Json): boolean {
+  if (kind === "line") {
+    const plain = (s: Json | undefined) => String(s ?? "").replace(/(?<![\p{L}_])-?\d+(\.\d+)?|\b(True|False|true|false)\b/gu, "#");
+    return key === "t" && before !== undefined && plain(before) === plain(val);
+  }
+  if (kind !== "block") return typeof val !== "string" && typeof val !== "object";
+  if (/^[fm]:/.test(key)) return !(typeof val === "string" && (/\s/.test(val) || val.length > 24));
+  // Scratch marks its numbers 4 to 8 and its colours 9; everything else that is typed in is somebody's words.
+  if (key.startsWith("n:")) return Array.isArray(val) ? Number(val[0]) <= 9 || (val[1] !== "" && !Number.isNaN(Number(val[1]))) : JSON.stringify(val).includes('"math_');
+  return false;
 }
 
 function commonBefore(node: Node, key: string, entries: Entry[]): Json | undefined {

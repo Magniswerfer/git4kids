@@ -88,6 +88,8 @@ export interface Choice {
   options: ChoiceOption[];
   /** Which option the project is using right now. */
   now: number;
+  /** Only a number, a colour or a menu: worth mentioning, not worth stopping anybody for. */
+  small?: true;
 }
 
 /** Something worked out automatically that is worth a glance. */

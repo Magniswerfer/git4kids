@@ -45,7 +45,7 @@ function firstGame(): Files {
   return new Map([["Game.sb3", packSb3(json, assets)]]);
 }
 
-export interface Outcome { choices: number; saves: number; edits: number; kept: number; moments: number; what: string[]; trouble: string[] }
+export interface Outcome { choices: number; mentioned: number; saves: number; edits: number; kept: number; moments: number; what: string[]; trouble: string[] }
 
 /** What a line or block says, without who made it. */
 const says = (things: Map<string, Thing>, id: string): string => {
@@ -96,6 +96,7 @@ export function month(s: Setup, seed: number): Outcome {
   const kids: Project[] = [Project.create(new MemoryStore(), "d0", "kid0", { id: "p", name: "G", kind: s.kind, color: "" }, first, when)];
   for (let i = 1; i < s.kids; i++) kids.push(copyTo(kids[0], `d${i}`));
   const asked = new Set<string>();
+  const mentioned = new Set<string>();
   const what: string[] = [];
   const takenAway = new Set<string>();
   let saves = 0, edits = 0;
@@ -106,6 +107,7 @@ export function month(s: Setup, seed: number): Outcome {
   const lookAt = (p: Project, who: string) => {
     for (const c of p.choices(MAIN)) {
       if (asked.has(c.id)) continue;
+      if (c.small) { mentioned.add(c.id); continue; }
       asked.add(c.id);
       what.push(`${c.kind} ${c.key}: ${JSON.stringify(c.before)} -> ${c.options.map((o) => `${o.who} ${JSON.stringify(o.value)}`).join(" | ")}`.slice(0, 260));
       const pick = d() < 0.5 ? 0 : c.options.length - 1;
@@ -164,7 +166,7 @@ export function month(s: Setup, seed: number): Outcome {
   const shapes = kids.map((p) => hashOf(p.filesAt(MAIN).get(file)!));
   if (new Set(shapes).size !== 1) throw new Error("computers disagree");
   const trouble = kids.flatMap((p) => p.problems);
-  return { choices: asked.size, saves, edits, kept: trouble.length, moments: kids[0].view(MAIN).changes.length, what, trouble };
+  return { choices: asked.size, mentioned: mentioned.size, saves, edits, kept: trouble.length, moments: kids[0].view(MAIN).changes.length, what, trouble };
 }
 
 const usual = { sessions: 20, edits: 25, ownCorner: 0.8, sameTime: 0.5 };
@@ -188,7 +190,7 @@ if (process.argv[1]?.endsWith("month.ts")) {
   } else {
     const teams = Number(process.argv[2] ?? 4);
     console.log(`${teams} teams each, one month: 20 sessions with 25 things done in each, per kid\n`);
-    console.log(`${"".padEnd(46)}${"saves".padStart(7)}${"asked".padStart(7)}${"per kid".padStart(9)}${"by itself".padStart(11)}${"whole".padStart(7)}`);
+    console.log(`${"".padEnd(46)}${"saves".padStart(7)}${"asked".padStart(7)}${"per kid".padStart(9)}${"by itself".padStart(11)}${"mentioned".padStart(11)}${"whole".padStart(7)}`);
     const jobs = SETUPS.flatMap((_, i) => Array.from({ length: teams }, (_x, t) => [i, 1000 + t * 7]));
     const got: (Outcome & { failed?: string })[][] = SETUPS.map(() => []);
     const run = promisify(execFile);
@@ -201,8 +203,8 @@ if (process.argv[1]?.endsWith("month.ts")) {
           const s = SETUPS[shown], r = got[shown++];
           const bad = r.filter((x) => x.failed);
           bad.forEach((x) => console.log(`${s.name}: FAILED ${x.failed}`));
-          const sum = (k: "choices" | "saves" | "kept") => r.reduce((n, x) => n + (x[k] ?? 0), 0);
-          console.log(`${s.name.padEnd(46)}${String(sum("saves")).padStart(7)}${String(sum("choices")).padStart(7)}${(sum("choices") / teams / s.kids).toFixed(2).padStart(9)}${`${(100 - (100 * sum("choices")) / sum("saves")).toFixed(2)}%`.padStart(11)}${String(sum("kept")).padStart(7)}`);
+          const sum = (k: "choices" | "saves" | "kept" | "mentioned") => r.reduce((n, x) => n + (x[k] ?? 0), 0);
+          console.log(`${s.name.padEnd(46)}${String(sum("saves")).padStart(7)}${String(sum("choices")).padStart(7)}${(sum("choices") / teams / s.kids).toFixed(2).padStart(9)}${`${(100 - (100 * sum("choices")) / sum("saves")).toFixed(2)}%`.padStart(11)}${(sum("mentioned") / teams / s.kids).toFixed(2).padStart(11)}${String(sum("kept")).padStart(7)}`);
         }
       }
     };
