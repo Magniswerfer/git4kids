@@ -217,3 +217,43 @@ test("a folder that was there already becomes a project, and still is one next t
   assert.deepEqual(fs.readdirSync(home.projects), []);
   assert.equal(again.adopt("Ada", mine).info.id, id, "adopting it twice is the same project");
 });
+
+test("a project that is put away takes its folders along, and comes back whole", () => {
+  const { shelf, home } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\n" });
+  const { lane } = act(p, "Ada", { do: "try", lane: MAIN, name: "Fly" });
+  shelf.after(id);
+  const there = shelf.folders.get(id)!.get(lane!)!.dir;
+  // Saved a moment before, and something git4kids does not keep.
+  fs.writeFileSync(path.join(there, "a.py"), "one\nfly\n");
+  shelf.putAway(id, true);
+  assert.equal(shelf.cards()[0].away, true);
+  assert.equal(fs.existsSync(dir) || fs.existsSync(there), false);
+  assert.equal(say(p, "a.py", lane), "one\nfly\n");
+  shelf.tick();
+  assert.equal(fs.existsSync(dir), false, "it does not come back by itself");
+  // The program is started again, and it is still put away.
+  shelf.close();
+  const again = new Shelf(new Home(home.data, home.projects));
+  assert.equal(again.cards()[0].away, true);
+  assert.equal(fs.existsSync(dir), false);
+  again.putAway(id, false);
+  assert.equal(again.cards()[0].away, undefined);
+  assert.equal(fs.readFileSync(path.join(again.folders.get(id)!.get(MAIN)!.dir, "a.py"), "utf8"), "one\n");
+  assert.equal(fs.readFileSync(path.join(again.folders.get(id)!.get(lane!)!.dir, "a.py"), "utf8"), "one\nfly\n");
+});
+
+test("a folder that was theirs before is left alone when the project is put away, and working in it takes it out again", () => {
+  const { shelf, dir: base } = computer();
+  const theirs = path.join(base, "robot");
+  fs.mkdirSync(theirs);
+  fs.writeFileSync(path.join(theirs, "robot.py"), "go()\n");
+  const id = shelf.adopt("Ada", theirs).info.id;
+  shelf.putAway(id, true);
+  assert.equal(fs.readFileSync(path.join(theirs, "robot.py"), "utf8"), "go()\n");
+  assert.equal(shelf.cards()[0].away, true);
+  fs.writeFileSync(path.join(theirs, "robot.py"), "go()\nstop()\n");
+  shelf.takeIn(id, true);
+  assert.equal(shelf.cards()[0].away, undefined);
+  assert.equal(say(shelf.get(id)!, "robot.py"), "go()\nstop()\n");
+});

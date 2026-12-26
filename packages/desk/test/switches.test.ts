@@ -1,7 +1,7 @@
 // Taking things back, the way a kid does it: Undo, the switches, Go back, and all of them mixed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAIN, MemoryStore, Project, stepsOf, text, utf8 } from "@git4kids/core";
+import { MAIN, MemoryStore, Project, findIn, stepsOf, text, utf8 } from "@git4kids/core";
 import type { Seen } from "@git4kids/core";
 import { act, laneInfo } from "../src/desk.ts";
 import { sayFacts } from "../src/words.ts";
@@ -75,6 +75,28 @@ test("what was undone is still in the logbook, switched off, and can come back",
   assert.equal(read(), `zero\n${code}lovely\n`);
 });
 
+test("a step that is switched off still says what it was, and so do the steps after it", () => {
+  const { p, write, press, steps, say } = make();
+  write(code.replace("five", "FIVE"));
+  press({ do: "star", lane: MAIN, name: "one" });
+  write(code.replace("five", "FIVE HUNDRED"));
+  const told = say();
+  assert.deepEqual(told.slice(1), ["changed five to FIVE in a.py", "changed FIVE to FIVE HUNDRED in a.py"]);
+  press({ do: "off", lane: MAIN, changes: steps()[1].changes });
+  assert.deepEqual(say(), [told[0], `(all) ${told[1]}`, told[2]]);
+  press({ do: "off", lane: MAIN, changes: steps()[2].changes });
+  assert.deepEqual(say(), [told[0], `(all) ${told[1]}`, `(all) ${told[2]}`]);
+  const found = findIn(p, MAIN, "hundred");
+  assert.deepEqual(found.map((h) => [h.text, h.still, h.step]), [["FIVE HUNDRED", false, steps()[2].id]]);
+  // After something was undone, the next one is told from where it really began.
+  press({ do: "on", lane: MAIN, changes: steps().flatMap((s) => s.changes) });
+  press({ do: "undo", lane: MAIN });
+  assert.equal(say()[2], `(all) ${told[2]}`);
+  press({ do: "on", lane: MAIN, changes: steps()[1].changes });
+  write(code.replace("five", "5"));
+  assert.equal(say().at(-1), "changed FIVE to 5 in a.py");
+});
+
 test("two ideas kept, the first one switched off: only the first one goes", () => {
   const { p, read, write, press, steps } = make();
   const keep = (name: string, line: string) => {
@@ -138,6 +160,25 @@ test("one changed line and one new line are not counted twice", () => {
   const { write, say } = make();
   write(code.replace("four\nfive\n", "four and more\nfive\nfive and a half\n"));
   assert.equal(say()[1], "changed four to four and more in a.py and wrote five and a half in a.py");
+});
+
+test("an idea can begin at any earlier moment, and the project stays where it is", () => {
+  const { p, read, write, press } = make();
+  const moments: [Seen, string][] = [[p.view(MAIN).seen, read()]];
+  for (const w of ["AAA", "BBB", "CCC"]) { write(`${w}\n${read().replace("five", w)}`); moments.push([p.view(MAIN).seen, read()]); }
+  press({ do: "undo", lane: MAIN });
+  moments.push([p.view(MAIN).seen, read()]);
+  const now = read(), { lane } = press({ do: "try", lane: MAIN, name: "As it was" });
+  // Back and forth, the way somebody does who is looking for the step that broke it.
+  for (const i of [2, 0, 3, 1, 4, 0]) {
+    press({ do: "back", lane: lane!, moment: moments[i][0] });
+    assert.equal(read(lane), moments[i][1], `moment ${i}`);
+    assert.equal(read(), now);
+  }
+  write(`${read(lane)}NEW\n`, lane);
+  assert.equal(read(lane), `${code}NEW\n`);
+  press({ do: "keep", lane: lane! });
+  assert.equal(read(), `${code}NEW\n`, "keeping it takes the project there too");
 });
 
 test("any mix of undo, redo, switches and going back can be undone step by step to where it began", () => {

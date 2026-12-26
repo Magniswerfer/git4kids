@@ -92,7 +92,7 @@ export function toGit(p: Project, words: GitWords): Map<string, Uint8Array> {
   const names = new Map<string, string>([[MAIN, "main"]]);
   for (const l of p.lanes.values()) {
     if (l.id === MAIN) continue;
-    const plain = l.name.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "try-out";
+    const plain = l.name.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "idea";
     let name = plain;
     for (let n = 2; [...names.values()].includes(name); n++) name = `${plain}-${n}`;
     names.set(l.id, name);

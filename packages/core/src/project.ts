@@ -280,7 +280,7 @@ export class Project {
 
   lane(id: string): Lane {
     const l = this.lanes.get(id);
-    if (!l) throw new Error("That try-out is not here");
+    if (!l) throw new Error("That idea is not here");
     return l;
   }
 

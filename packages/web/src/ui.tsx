@@ -44,10 +44,16 @@ export function Switch({ on, half, label, onChange, disabled }: { on: boolean; h
 
 export function Dialog({ title, onClose, children, wide, foot }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; foot?: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null), { t } = useT();
-  useEffect(() => { const d = ref.current!; if (!d.open) d.showModal(); return () => d.close(); }, []);
+  useEffect(() => {
+    const d = ref.current!;
+    if (!d.open) d.showModal();
+    // The browser would pick the first button, the one that closes. Then a space or Enter shuts it by accident.
+    (d.querySelector<HTMLElement>(".inside :is(input:not([type=radio],[type=checkbox]), textarea)") ?? d).focus();
+    return () => d.close();
+  }, []);
   const down = useRef(false);
   return (
-    <dialog ref={ref} className={`dialog ${wide ? "wide" : ""}`} aria-label={title}
+    <dialog ref={ref} tabIndex={-1} className={`dialog ${wide ? "wide" : ""}`} aria-label={title}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onPointerDown={(e) => { down.current = e.target === ref.current; }}
       onClick={(e) => { if (e.target === ref.current && down.current) onClose(); }}>

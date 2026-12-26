@@ -104,6 +104,13 @@ export async function act(project: string, a: Act): Promise<{ lane?: string; pag
   return r;
 }
 
+/** Any moment can be the beginning of an idea. The project itself stays where it is. */
+export async function ideaFrom(project: string, lane: string, moment: Seen, name: string, again?: string): Promise<string> {
+  const to = again ?? (await act(project, { do: "try", lane, name })).lane!;
+  await act(project, { do: "back", lane: to, moment });
+  return to;
+}
+
 export function usePress(): { busy: boolean; error: Error | null; press: (fn: () => Promise<unknown>) => void; clear: () => void } {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);

@@ -1,8 +1,8 @@
 // The logbook writes itself. This turns a pile of small changes into steps a person would
 // recognise ("Ada worked on Cat for ten minutes"), and says what happened as plain facts.
 // The facts are put into words, in Danish or English, by whoever shows them.
-import { apart } from "./state.ts";
-import type { Node, State } from "./state.ts";
+import { State, apart, saw } from "./state.ts";
+import type { Node } from "./state.ts";
 import type { Page, Project, Star } from "./project.ts";
 import { MAIN, laneOf, momentAfter, whoSwitchedOff } from "./project.ts";
 import type { Change, Did, Json, Seen } from "./types.ts";
@@ -92,6 +92,7 @@ export function stepsOf(p: Project, lane: string): Step[] {
   const v = p.view(lane);
   const { state } = p.shown(lane);
   const wordOn = whoSwitchedOff(v.changes);
+  const all = withAll(p, lane);
   const places = placesIn(state);
   type Sitting = { step: Step; parts: Change[]; around: Set<string> };
   const out: Sitting[] = [];
@@ -108,7 +109,9 @@ export function stepsOf(p: Project, lane: string): Step[] {
     const { at, around } = places(c);
     const fits = last && !c.did && Math.abs(c.when - last.step.end) < PAUSE && c.when - last.step.start < LONGEST
       && (!at.length || at.some((x) => last.around.has(x)))
-      && !marks.some((m) => m.when > last.step.end && m.when <= c.when && (m.who === null || m.who === c.who));
+      && !marks.some((m) => m.when > last.step.end && m.when <= c.when && (m.who === null || m.who === c.who))
+      // Somebody flipped its switch, or went back to before it: then it is finished.
+      && !last.parts.some((x) => { const w = wordOn.get(x.id); return !!w && w.did?.k !== "undo" && saw(c, w); });
     if (fits) {
       last.parts.push(c);
       last.step.end = Math.max(last.step.end, c.when);
@@ -132,13 +135,23 @@ export function stepsOf(p: Project, lane: string): Step[] {
     s.off = off.length === 0 ? null : off.length === live.length ? "all" : "some";
     const by = off.length ? wordOn.get(off.at(-1)!.id)!.who : undefined;
     if (by) s.offBy = by;
-    s.facts = factsOf(state, mine);
+    s.facts = factsOf(state, mine, all, (a, b) => { const w = wordOn.get(a.id); return !!w && saw(b, w); });
     s.after = momentAfter(mine[mine.length - 1]);
     for (const c of mine) s.after = joined(s.after, momentAfter(c));
     s.before = { ...s.after };
     for (const c of parts) if (c.n - 1 < (s.before[c.stream] ?? 0)) { if (c.n > 1) s.before[c.stream] = c.n - 1; else delete s.before[c.stream]; }
   }
   return out.map((x) => x.step).filter((s) => s.facts.length);
+}
+
+/** The project as if nothing was ever switched off: the logbook, and Find, still know what that was. */
+const kept = new WeakMap<State, State>();
+function withAll(p: Project, lane: string): State {
+  const v = p.view(lane), { state } = p.shown(lane);
+  if (!v.off.size) return state;
+  let all = kept.get(state);
+  if (!all) kept.set(state, (all = State.play(v.changes, new Set())));
+  return all;
 }
 
 /** Everything in a lane, oldest first: what the project noticed, and what people wrote. */
@@ -149,10 +162,11 @@ export function storyOf(p: Project, lane: string): Entry[] {
   return out.sort((a, b) => a.when - b.when);
 }
 
-const valueBefore = (n: Node, key: string, by: Change): Json | undefined => {
+type WasOff = (a: Change, when: Change) => boolean;
+const valueBefore = (n: Node, key: string, by: Change, wasOff: WasOff): Json | undefined => {
   const past = n.past.get(key) ?? [];
   for (let i = past.length - 1; i >= 0; i--) if (past[i].by.id === by.id) {
-    for (let j = i - 1; j >= 0; j--) if (past[j].by.id !== by.id && !apart(past[j].by, by)) return past[j].val;
+    for (let j = i - 1; j >= 0; j--) if (past[j].by.id !== by.id && !apart(past[j].by, by) && !wasOff(past[j].by, by)) return past[j].val;
     return undefined;
   }
   return undefined;
@@ -184,7 +198,8 @@ export function sayValue(state: State, v: Json | undefined): string | null {
   return null;
 }
 
-export function factsOf(state: State, changes: Change[]): Fact[] {
+/** `state` is how the project is now, and `all` is the same with everything switched on. */
+export function factsOf(state: State, changes: Change[], all: State = state, wasOff: WasOff = () => false): Fact[] {
   const added = new Set<string>(), gone = new Set<string>(), moved = new Set<string>();
   const set = new Map<string, { id: string; key: string; from: Json | undefined; to: Json }>();
   const did: Fact[] = [];
@@ -203,21 +218,21 @@ export function factsOf(state: State, changes: Change[]): Fact[] {
       else if (op.o === "del") for (const id of op.ids) { if (added.has(id)) added.delete(id); else gone.add(id); }
       else if (op.o === "move") moved.add(op.id);
       else if (op.o === "set") {
-        const n = state.nodes.get(op.id);
+        const n = all.nodes.get(op.id);
         const k = `${op.id}\n${op.key}`, was = set.get(k);
-        if (n && op.key[0] !== "~") set.set(k, { id: op.id, key: op.key, from: was ? was.from : valueBefore(n, op.key, c), to: op.to });
+        if (n && op.key[0] !== "~") set.set(k, { id: op.id, key: op.key, from: was ? was.from : valueBefore(n, op.key, c, wasOff), to: op.to });
       }
     }
   }
   const facts: Fact[] = [];
-  const get = (id: string) => state.nodes.get(id);
-  const under = (id: string, all: Set<string>): boolean => {
-    for (let n = get(id), hops = 0; n && hops < 5000; hops++) { n = get(n.parent); if (n && n.kind !== "script" && n.kind !== "block" && all.has(n.id)) return true; }
+  const get = (id: string) => all.nodes.get(id);
+  const under = (id: string, them: Set<string>): boolean => {
+    for (let n = get(id), hops = 0; n && hops < 5000; hops++) { n = get(n.parent); if (n && n.kind !== "script" && n.kind !== "block" && them.has(n.id)) return true; }
     return false;
   };
   const blocks = new Map<string, { added: number; removed: number; moved: number }>();
   const lines = new Map<string, { added: number; removed: number; changed: number; text?: string }>();
-  const home = (id: string) => nameOf(homeOf(state, id));
+  const home = (id: string) => nameOf(homeOf(state, id)) || nameOf(homeOf(all, id));
   const count = <T extends object>(m: Map<string, T>, k: string, zero: T): T => { let x = m.get(k); if (!x) m.set(k, (x = zero)); return x; };
   const inBlocks = (id: string) => count(blocks, home(id), { added: 0, removed: 0, moved: 0 });
   const inLines = (id: string) => count(lines, home(id), { added: 0, removed: 0, changed: 0 });
@@ -253,7 +268,7 @@ export function factsOf(state: State, changes: Change[]): Fact[] {
     else if (key === "pic") facts.push({ k: "redrawn", what: n.kind === "sound" ? "sound" : get(n.parent)?.kind === "stage" ? "backdrop" : "costume", name: nameOf(n), in: home(id) });
     else if (n.kind === "line") { if (key === "t") inLines(id).changed++; if (key === "t") values.push({ k: "value", in: home(id), from: String(from ?? ""), to: String(to) }); }
     else if (n.kind === "block") {
-      const a = sayValue(state, from), b = sayValue(state, to);
+      const a = sayValue(all, from), b = sayValue(all, to);
       if (a && b && a !== b) values.push({ k: "value", in: home(id), from: a, to: b, of: String(newest(n, "op") ?? "") });
       else inBlocks(id);
     }
@@ -277,7 +292,7 @@ export interface Hit { step: string; when: number; who: string; text: string; in
 export function findIn(p: Project, lane: string, words: string): Hit[] {
   const want = words.trim().toLowerCase();
   if (!want) return [];
-  const { state, things } = p.shown(lane);
+  const { things, state: now } = p.shown(lane), state = withAll(p, lane);
   const stepOf = new Map<string, string>();
   for (const s of stepsOf(p, lane)) for (const c of s.changes) stepOf.set(c, s.id);
   const hits: Hit[] = [];
@@ -288,7 +303,7 @@ export function findIn(p: Project, lane: string, words: string): Hit[] {
       for (const e of past) {
         const t = sayValue(state, e.val);
         if (!t || !t.toLowerCase().includes(want)) continue;
-        hits.push({ step: stepOf.get(e.by.id) ?? e.by.id, when: e.by.when, who: e.by.who, text: t, in: nameOf(homeOf(state, n.id)), still: things.has(n.id) && n.now.get(key)?.at(-1)?.by.id === e.by.id });
+        hits.push({ step: stepOf.get(e.by.id) ?? e.by.id, when: e.by.when, who: e.by.who, text: t, in: nameOf(homeOf(state, n.id)), still: things.has(n.id) && now.nodes.get(n.id)?.now.get(key)?.at(-1)?.by.id === e.by.id });
       }
     }
   }

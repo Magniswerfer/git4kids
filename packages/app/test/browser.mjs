@@ -107,10 +107,10 @@ test("a try-out is kept, with a reason, and one step is switched off", async () 
   await page.click(".sheet footer .main");
   await until("now it has", () => kept("HEY"));
   await page.waitForSelector("text=It is funnier");
-  await page.click('.log li:has-text("kept the try-out shout") .switch');
+  await page.click('.log li:has-text("kept the idea shout") .switch');
   await until("switched off", () => !kept("HEY"));
   assert.ok(kept("# six"), "and nothing else went with it");
-  await page.click('.log li:has-text("kept the try-out shout") .switch');
+  await page.click('.log li:has-text("kept the idea shout") .switch');
   await until("switched on", () => kept("HEY"));
 });
 

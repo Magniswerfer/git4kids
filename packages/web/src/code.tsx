@@ -6,7 +6,7 @@ import { python } from "@codemirror/lang-python";
 import { Compartment, EditorState, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { EditorView, GutterMarker, gutter, keymap } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
@@ -20,6 +20,12 @@ import { useT } from "./words.ts";
 const langOf = (name: string) => {
   const e = /\.([^.]+)$/.exec(name)?.[1].toLowerCase();
   return e === "py" ? python() : e === "html" || e === "htm" ? html() : e === "css" ? css() : ["js", "mjs", "ts", "json", "jsx", "tsx"].includes(e ?? "") ? javascript({ typescript: e === "ts", jsx: e === "jsx" || e === "tsx" }) : [];
+};
+
+/** Goes in as far as the file already does. Python that is new gets the four spaces that Thonny and the teacher use. */
+const stepIn = (name: string, text: string): string => {
+  const first = /^(\t| {2,8})\S/m.exec(text)?.[1];
+  return first ?? (/\.py$/i.test(name) ? "    " : "  ");
 };
 
 const look = EditorView.theme({
@@ -96,7 +102,7 @@ export function CodeEditor({ project, lane, name, readOnly, showWho, onState, on
       parent: box.current!,
       state: EditorState.create({
         doc: ready,
-        extensions: [basicSetup, keymap.of([indentWithTab]), langOf(name), look, inks, EditorView.lineWrapping, who.of([]), EditorState.readOnly.of(!!readOnly), EditorView.contentAttributes.of({ "aria-label": name, spellcheck: "false" }),
+        extensions: [basicSetup, keymap.of([indentWithTab]), indentUnit.of(stepIn(name, ready)), langOf(name), look, inks, EditorView.lineWrapping, who.of([]), EditorState.readOnly.of(!!readOnly), EditorView.contentAttributes.of({ "aria-label": name, spellcheck: "false" }),
           EditorView.updateListener.of((u) => { if (u.docChanged && !quiet) touch.current(); })],
       }),
     });

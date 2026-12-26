@@ -86,6 +86,7 @@ export class Shelf {
     const have = this.projects.get(id);
     if (have) {
       const news = have.absorb(records, blobs);
+      this.outAgain(id);
       this.after(id);
       return { project: have, news };
     }
@@ -97,7 +98,19 @@ export class Shelf {
   }
 
   cards(): Card[] {
-    return [...this.projects.values()].map((p) => ({ ...card(p), folder: this.folders.get(p.info.id)?.get(MAIN)?.dir })).sort((a, b) => b.last - a.last);
+    return [...this.projects.values()].map((p) => ({ ...card(p), folder: this.folders.get(p.info.id)?.get(MAIN)?.dir, ...(this.isAway(p.info.id) ? { away: true } : {}) })).sort((a, b) => b.last - a.last);
+  }
+
+  /** Somebody went on working in it, so it is not put away any more. */
+  private outAgain(id: string): void { if (this.isAway(id)) this.home.set({ away: this.home.settings.away.filter((x) => x !== id) }); }
+  isAway(id: string): boolean { return this.home.settings.away.includes(id); }
+
+  /** Takes a project off the shelf, folders and all, or puts it back. The pile stays where it is. */
+  putAway(id: string, away: boolean): void {
+    if (!this.projects.has(id)) return;
+    this.takeIn(id, true);
+    this.home.set({ away: [...this.home.settings.away.filter((x) => x !== id), ...(away ? [id] : [])] });
+    this.after(id);
   }
 
   // ---------------------------------------------------------------- folders
@@ -114,7 +127,7 @@ export class Shelf {
         if (mine.get(lane.id)?.project === p) continue;
         let note = notes[id]?.[lane.id] ?? mine.get(lane.id)?.note;
         if (!note) {
-          if (lane.id !== MAIN && lane.is !== "open") continue;
+          if (this.isAway(id) || (lane.id !== MAIN && lane.is !== "open")) continue;
           const plain = safeName(lane.id === MAIN ? p.info.name : `${p.info.name} - ${lane.name}`).replace(/\//g, "-");
           let dir = path.join(this.home.projects, plain);
           for (let n = 2; taken.has(dir.toLowerCase()) || fs.existsSync(dir); n++) dir = path.join(this.home.projects, `${plain} ${n}`);
@@ -158,9 +171,12 @@ export class Shelf {
         changed = true;
         // Someone went on working in a try-out that was finished: then it is not finished.
         if (lane !== MAIN && l && l.is !== "open") p.reopen(this.home.settings.who || "?", lane);
+        this.outAgain(id);
         this.tell({ project: id, what: "folder", lane });
       }
-      if (lane !== MAIN && l && l.is !== "open" && !r) {
+      // A folder that was theirs before it was a project is never taken away.
+      const ours = path.dirname(path.resolve(f.dir)) === path.resolve(this.home.projects);
+      if (!r && ((lane !== MAIN && l && l.is !== "open") || (this.isAway(id) && ours))) {
         if (f.note.at && f.clear()) { this.folders.get(id)!.delete(lane); notes = true; }
         continue;
       }
@@ -203,6 +219,7 @@ export class Shelf {
       if (!hit) continue;
       const r = hit.project.save(hit.lane, new Map([[hit.name, bytes]]), { who: this.home.settings.who || "?" });
       if (r.is !== "saved") continue;
+      this.outAgain(hit.project.info.id);
       this.after(hit.project.info.id);
       this.tell({ project: hit.project.info.id, what: "downloads", lane: hit.lane, text: f });
     }

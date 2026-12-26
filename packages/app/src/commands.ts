@@ -19,10 +19,10 @@ const HELP = {
   g4k show 12             what happened in step 12
   g4k off 12, g4k on 12   switch just step 12 off, or on again
   g4k back 12             go back to how it was after step 12
-  g4k try "flying cat"    start a try-out (it gets a folder of its own)
-  g4k keep, g4k aside     keep a try-out, or put it away
-  g4k tries               all try-outs
-  g4k bring 3 --from "flying cat"   bring one step over from a try-out
+  g4k try "flying cat"    try an idea (it gets a folder of its own)
+  g4k keep, g4k aside     keep an idea, or put it away
+  g4k tries               all ideas
+  g4k bring 3 --from "flying cat"   bring one step over from an idea
   g4k who game.py         who wrote each line
   g4k find gravity        look through everything there has ever been
   g4k star "It works"     give this moment a name
@@ -44,10 +44,10 @@ cherry-pick, stash, tag, blame, diff, clone.`,
   g4k show 12             hvad skete der i trin 12
   g4k off 12, g4k on 12   sluk kun for trin 12, eller tænd igen
   g4k back 12             gå tilbage til sådan som det var efter trin 12
-  g4k try "flyvende kat"  start et forsøg (det får sin egen mappe)
-  g4k keep, g4k aside     behold et forsøg, eller læg det væk
-  g4k tries               alle forsøg
-  g4k bring 3 --from "flyvende kat"   hent et enkelt trin fra et forsøg
+  g4k try "flyvende kat"  prøv en idé (den får sin egen mappe)
+  g4k keep, g4k aside     behold en idé, eller læg den væk
+  g4k tries               alle idéer
+  g4k bring 3 --from "flyvende kat"   hent et enkelt trin fra en idé
   g4k who spil.py         hvem har skrevet hver linje
   g4k find tyngdekraft    søg i alt hvad der nogensinde har været
   g4k star "Det virker"   giv dette øjeblik et navn
@@ -128,7 +128,7 @@ export async function command(argv: string[], at: string, home: Home): Promise<n
     const laneBy = async (name: string | undefined): Promise<LaneInfo> => {
       const o = await view();
       const l = name ? o.lanes.find((x) => x.name.toLowerCase() === name.toLowerCase()) : lane !== "main" ? o.lane : o.lanes.filter((x) => x.id !== "main" && x.is === "open").length === 1 ? o.lanes.find((x) => x.id !== "main" && x.is === "open") : undefined;
-      if (!l || l.id === "main") throw new Say(t("Which try-out? Write g4k tries to see them.", "Hvilket forsøg? Skriv g4k tries for at se dem."));
+      if (!l || l.id === "main") throw new Say(t("Which idea? Write g4k tries to see them.", "Hvilken idé? Skriv g4k tries for at se dem."));
       return l;
     };
     const time = (ms: number) => new Date(ms).toLocaleString(da ? "da-DK" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -138,11 +138,11 @@ export async function command(argv: string[], at: string, home: Home): Promise<n
     switch (word) {
       case "status": {
         const o = await view();
-        console.log(`${paint(1, o.info.name)}${lane === "main" ? "" : ` · ${t("try-out", "forsøg")}: ${o.lane.name}`}`);
+        console.log(`${paint(1, o.info.name)}${lane === "main" ? "" : ` · ${t("idea", "idé")}: ${o.lane.name}`}`);
         console.log(t("Everything here is saved.", "Alt her er gemt."));
         if (steps.length) console.log(line(steps.at(-1)!, steps.length));
         const open = o.lanes.filter((l) => l.id !== "main" && l.is === "open");
-        if (open.length) console.log(`${t("Try-outs going on", "Forsøg i gang")}: ${open.map((l) => l.name).join(", ")}`);
+        if (open.length) console.log(`${t("Ideas going on", "Idéer i gang")}: ${open.map((l) => l.name).join(", ")}`);
         if (o.choices) console.log(paint(33, t(`${o.choices} place(s) where two people wanted different things: g4k choices`, `${o.choices} sted(er) hvor to ville noget forskelligt: g4k choices`)));
         return 0;
       }
@@ -184,15 +184,15 @@ export async function command(argv: string[], at: string, home: Home): Promise<n
       case "go": {
         const o = await view();
         const l = o.lanes.find((x) => x.name.toLowerCase() === words.join(" ").toLowerCase());
-        if (!l) throw new Say(t("Write g4k tries to see the try-outs.", "Skriv g4k tries for at se forsøgene."));
+        if (!l) throw new Say(t("Write g4k tries to see the ideas.", "Skriv g4k tries for at se idéerne."));
         const { dir } = await ask<{ dir: string | null }>("GET", `${p}/where?lane=${l.id}`);
-        console.log(t(`Every try-out has its own folder, so nothing needs switching:\n  cd "${dir}"`, `Hvert forsøg har sin egen mappe, så du skal ikke skifte noget:\n  cd "${dir}"`));
+        console.log(t(`Every idea has its own folder, so nothing needs switching:\n  cd "${dir}"`, `Hver idé har sin egen mappe, så du skal ikke skifte noget:\n  cd "${dir}"`));
         return 0;
       }
       case "tries": {
         const o = await view();
         for (const l of o.lanes) if (l.id !== "main") console.log(`  ${l.id === lane ? "*" : " "} ${l.name}  ${paint(2, `${{ open: t("going on", "i gang"), kept: t("kept", "beholdt"), aside: t("put away", "lagt væk") }[l.is]}`)}`);
-        if (o.lanes.length === 1) console.log(t('No try-outs yet. Start one with g4k try "..."', 'Ingen forsøg endnu. Start et med g4k try "..."'));
+        if (o.lanes.length === 1) console.log(t('No ideas yet. Try one with g4k try "..."', 'Ingen idéer endnu. Prøv en med g4k try "..."'));
         return 0;
       }
       case "keep": { const l = await laneBy(words.join(" ") || undefined); await act({ do: "keep", lane: l.id }); console.log(t(`"${l.name}" is part of the project now.`, `"${l.name}" er en del af projektet nu.`)); return 0; }
@@ -201,7 +201,7 @@ export async function command(argv: string[], at: string, home: Home): Promise<n
         const from = await laneBy(flag("--from"));
         const theirs = (await ask<Entry[]>("GET", `${p}/story?lane=${from.id}`)).flatMap((e) => (e.t === "step" ? [e.step] : []));
         const s = theirs[Number(words[0]) - 1];
-        if (!s) throw new Say(t("There is no such step in that try-out.", "Det trin findes ikke i det forsøg."));
+        if (!s) throw new Say(t("There is no such step in that idea.", "Det trin findes ikke i den idé."));
         await act({ do: "bring", from: from.id, into: lane, changes: s.changes });
         console.log(done);
         return 0;

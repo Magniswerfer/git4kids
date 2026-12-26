@@ -40,7 +40,7 @@ export function laneInfo(p: Project, id: string): LaneInfo {
 }
 
 export function overview(p: Project, lane: string, who: string): Overview {
-  if (!p.lanes.has(lane)) throw new Oops("That try-out is not here", 404);
+  if (!p.lanes.has(lane)) throw new Oops("That idea is not here", 404);
   const shown = p.shown(lane), view = p.view(lane), last = view.changes.at(-1);
   return {
     info: p.info,

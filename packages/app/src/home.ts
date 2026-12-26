@@ -14,6 +14,8 @@ export interface Settings {
   /** Fetch Scratch projects by itself each time the browser saves one in Downloads. */
   downloads: boolean;
   hub: { url: string; name: string; key: string } | null;
+  /** Projects that are put away: still here, but not on the shelf. */
+  away: string[];
 }
 
 export interface FolderNote {
@@ -57,7 +59,7 @@ export class Home {
     fs.mkdirSync(this.piles, { recursive: true, mode: 0o700 });
     fs.mkdirSync(projects, { recursive: true });
     const danish = /^da/i.test(process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || Intl.DateTimeFormat().resolvedOptions().locale);
-    this.settings = { who: "", people: [], lang: danish ? "da" : "en", second: null, downloads: true, hub: null, ...readJsonFile<Partial<Settings>>(this.settingsFile, {}) };
+    this.settings = { who: "", people: [], lang: danish ? "da" : "en", second: null, downloads: true, hub: null, away: [], ...readJsonFile<Partial<Settings>>(this.settingsFile, {}) };
     this.device = this.whoAmI();
   }
 

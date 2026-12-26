@@ -117,8 +117,10 @@ test("killed in the middle, again and again: every save that was promised is kep
   for (let round = 0; round < 12; round++) {
     const p = spawn(process.execPath, [child, file], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "";
-    p.stdout.on("data", (x: Buffer) => { out += x; });
-    await new Promise((r) => setTimeout(r, 180 + round * 23));
+    // Killed a little after it got going, however slow this computer is.
+    const going = new Promise((r) => p.stdout.on("data", (x: Buffer) => { out += x; r(0); }));
+    await going;
+    await new Promise((r) => setTimeout(r, 20 + round * 23));
     p.kill("SIGKILL");
     await new Promise((r) => p.on("close", r));
     const lines = out.split("\n").slice(0, -1).map(Number);

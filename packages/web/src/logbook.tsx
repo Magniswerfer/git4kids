@@ -43,10 +43,12 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
         <h2>{t("logbook")}</h2>
         <span className="space" />
         {!readOnly && <Button look="quiet" className="slim" icon="star" aria-label={t("star")} onClick={() => setOpen("star")}>{t("star")}</Button>}
-        <Button look="quiet" icon="find" title={t("find")} aria-label={t("find")} onClick={() => setOpen("find")} />
-        {steps.length > 2 && <Button look="quiet" icon="bug" title={t("bugHunt")} aria-label={t("bugHunt")} onClick={() => setOpen("hunt")} />}
-        <Button look="quiet" icon="show" title={t("present")} aria-label={t("present")} onClick={() => go(`/p/${id}/show`)} />
       </header>
+      <div className="log-tools">
+        <Button look="quiet" icon="find" aria-label={t("find")} onClick={() => setOpen("find")}>{t("find")}</Button>
+        {steps.length > 2 && <Button look="quiet" icon="bug" aria-label={t("bugHunt")} onClick={() => setOpen("hunt")}>{t("bugHunt")}</Button>}
+        <Button look="quiet" icon="show" aria-label={t("present")} onClick={() => go(`/p/${id}/show`)}>{t("present")}</Button>
+      </div>
       <nav className="chapters" aria-label={t("chaptersEdit")}>
         <button type="button" aria-pressed={!only} onClick={() => setOnly(null)}>{t("allChapters")}</button>
         {o.info.chapters.map((c) => <button type="button" key={c.id} aria-pressed={only === c.id} onClick={() => { setOnly(only === c.id ? null : c.id); setWriting(c.id); }}>{c.name}</button>)}
@@ -54,7 +56,7 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
       </nav>
       <div className="paper" ref={paper} onScroll={(e) => { const p = e.currentTarget; atEnd.current = p.scrollHeight - p.scrollTop - p.clientHeight < 60; }}>
         <Trouble error={error} />
-        {story && !list.length && <p className="empty">{t("emptyLog")}</p>}
+        {story && !list.length && <p className="empty">{t(only ? "emptyChapter" : "emptyLog")}</p>}
         <ol className="log">
           {list.map((e) => {
             const d = sayDay(lang, e.when), head = d !== day ? <li key={`d${e.when}`} className="day">{upper(d)}</li> : null;
@@ -80,16 +82,19 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
   );
 }
 
+/** Who switched it off is only worth a word when it was somebody else. */
+export const offWord = (s: Step, t: ReturnType<typeof useT>["t"]): string => (s.off === "some" ? t("partlyOff") : s.offBy && s.offBy !== s.who ? t("offByWho", { who: s.offBy }) : t("switchedOff"));
+
 const clock = (lang: string, ms: number) => new Date(ms).toLocaleTimeString(lang === "da" ? "da-DK" : "en-GB", { hour: "2-digit", minute: "2-digit" });
 
 function StepLine({ step: s, project, lane, readOnly, onOpen }: { step: Step; project: string; lane: string; readOnly?: boolean; onOpen: () => void }) {
   const { t, lang } = useT(), { press, busy, error } = usePress();
-  const flip = () => press(() => act(project, { do: s.off ? "on" : "off", lane, changes: s.changes }));
+  const flip = () => press(() => act(project, { do: s.off === "all" ? "on" : "off", lane, changes: s.changes }));
   return (
     <li className={`step ${s.off === "all" ? "off" : ""}`}>
-      <Switch on={s.off !== "all"} half={s.off === "some"} disabled={busy || readOnly} label={s.off ? t("turnOn") : t("turnOff")} onChange={flip} />
+      <Switch on={s.off !== "all"} half={s.off === "some"} disabled={busy || readOnly} label={s.off === "all" ? t("turnOn") : t("turnOff")} onChange={flip} />
       <button type="button" className="line" onClick={onOpen}>
-        <span><b>{s.who}</b> {sayFacts(s.facts, lang)}{s.off && <em> ({t(s.off === "all" ? "switchedOff" : "partlyOff")})</em>}</span>
+        <span><b>{s.who}</b> {sayFacts(s.facts, lang)}{s.off && <em> ({offWord(s, t)})</em>}</span>
         <time>{clock(lang, s.end)}</time>
       </button>
       <Trouble error={error} />

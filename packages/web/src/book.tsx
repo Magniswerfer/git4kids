@@ -63,7 +63,7 @@ export function Book({ id, lane }: { id: string; lane: string }) {
             {trying && <Trying lane={o.lane} readOnly={readOnly} onKeep={() => setOpen("keep")} onAside={() => setOpen("aside")} onLook={() => setOpen("different")} onReopen={() => press(() => act(id, { do: "reopen", lane }))} />}
             {readOnly && <LookOnly id={id} />}
             {(o.choices > 0 || o.small > 0) && !readOnly && (
-              <p className={o.choices ? "notice choice-note" : "notice small-note"}><span>{o.choices ? <><b>{o.choices === 1 ? t("choices1") : t("choicesN", { n: o.choices })}.</b> {t("choicesWhy")}</> : t("smallWhy").split(".")[0] + "."}</span><Button onClick={() => setOpen("choices")}>{t("choicesLook")}</Button></p>
+              <p className={o.choices ? "notice choice-note" : "notice small-note"}><span>{o.choices ? <><b>{o.choices === 1 ? t("choices1") : t("choicesN", { n: o.choices })}.</b> {t("choicesWhy")}</> : t("smallNote")}</span><Button onClick={() => setOpen("choices")}>{t("choicesLook")}</Button></p>
             )}
             {!readOnly && <div className="acts">
               <Button icon="undo" disabled={!o.canUndo || busy || keeping === "saving"} onClick={() => press(() => act(id, { do: "undo", lane }))}>{t("undo")}</Button>
@@ -140,22 +140,22 @@ function Decide({ id, lane, keep, onClose, onDone }: { id: string; lane: LaneInf
 }
 
 function Take({ overview: o, onClose }: { overview: Overview; onClose: () => void }) {
-  const { t } = useT(), get = (as: string) => download(`/api/p/${o.info.id}/export?lane=${o.lane.id}&as=${as}`);
+  const { t } = useT(), get = (as: string, end: string) => { download(`/api/p/${o.info.id}/export?lane=${o.lane.id}&as=${as}`); tell(t("inDownloads", { file: `${o.info.name}${end}` })); onClose(); };
   return (
     <Dialog title={t("take")} onClose={onClose}>
       <ul className="old">
-        <li><button type="button" onClick={() => get("pile")}><b>{t("packFriend")}</b><span>{t("packFriendWhy")}</span></button></li>
-        <li><button type="button" onClick={() => get("zip")}><b>{t("packZip")}</b></button></li>
-        <li><button type="button" onClick={() => get("git")}><b>{t("packGit")}</b><span>{t("packGitWhy")}</span></button></li>
+        <li><button type="button" onClick={() => get("pile", ".g4k")}><b>{t("packFriend")}</b><span>{t("packFriendWhy")}</span></button></li>
+        <li><button type="button" onClick={() => get("zip", ".zip")}><b>{t("packZip")}</b></button></li>
+        <li><button type="button" onClick={() => get("git", " (git).zip")}><b>{t("packGit")}</b><span>{t("packGitWhy")}</span></button></li>
       </ul>
     </Dialog>
   );
 }
 
 function CoverDialog({ overview: o, onClose }: { overview: Overview; onClose: () => void }) {
-  const { t } = useT(), [name, setName] = useState(o.info.name), [color, setColor] = useState(o.info.color), { press, busy, error } = usePress();
+  const { t } = useT(), hello = useHello(), [, go] = useLocation(), [name, setName] = useState(o.info.name), [color, setColor] = useState(o.info.color), { press, busy, error } = usePress();
   return (
-    <Dialog title={t("renameProject")} onClose={onClose} foot={<Button look="main" type="submit" form="cover" disabled={busy || !name.trim()}>{t("ok")}</Button>}>
+    <Dialog title={t("renameProject")} onClose={onClose} foot={<>{hello.place === "here" && <Button disabled={busy} onClick={() => press(async () => { await post("shelf", { id: o.info.id, away: true }); changed("cards"); tell(t("bookAwayNow", { name: o.info.name })); onClose(); go("/"); })}>{t("bookAway")}</Button>}<span className="space" /><Button look="main" type="submit" form="cover" disabled={busy || !name.trim()}>{t("ok")}</Button></>}>
       <form id="cover" onSubmit={(e) => { e.preventDefault(); press(async () => { await act(o.info.id, { do: "info", info: { name, color } }); onClose(); }); }}>
         <Field label={t("nameIt")} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
         <CoverPick value={color} onChange={setColor} />

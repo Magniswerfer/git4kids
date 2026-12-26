@@ -54,7 +54,7 @@ export function whichFile(p: Project, lane: string, name: string, data: Uint8Arr
 export function answer(p: Project, who: string, ask: Ask, can: { write: boolean }, lang: Lang = "en"): Reply | null {
   const { method, path, query: q } = ask;
   const lane = q.get("lane") ?? MAIN;
-  if (!p.lanes.has(lane)) throw new Oops("That try-out is not here", 404);
+  if (!p.lanes.has(lane)) throw new Oops("That idea is not here", 404);
   const need = (k: string): string => { const v = q.get(k); if (v === null) throw new Oops(`Something is missing: ${k}`); return v; };
   if (method !== "GET" && !can.write) throw new Oops("You can look, but not change anything here", 403);
   const what = `${method} ${path[0] ?? ""}`;
@@ -93,7 +93,7 @@ function exported(p: Project, lane: string, as: string, lang: Lang): Reply {
   if (as === "zip") return bytes(zipped(p.filesAt(lane) as Files, name), "application/zip", { name: `${name}.zip` });
   if (as === "pile") return bytes(packPile(p.store.records(), p.store.blobs().map((h) => p.store.blob(h)!)), "application/octet-stream", { name: `${name}.g4k` });
   if (as === "git") {
-    const files = toGit(p, { step: (s) => upper(sayFacts(s.facts, lang)), joined: (n) => (lang === "da" ? `Beholdt forsøget ${n}` : `Kept the try-out ${n}`) });
+    const files = toGit(p, { step: (s) => upper(sayFacts(s.facts, lang)), joined: (n) => (lang === "da" ? `Beholdt idéen ${n}` : `Kept the idea ${n}`) });
     return bytes(zipped(files, name), "application/zip", { name: `${name} (git).zip` });
   }
   throw new Oops("That kind of file cannot be made");

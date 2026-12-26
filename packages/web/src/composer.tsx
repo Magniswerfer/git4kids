@@ -98,7 +98,7 @@ function Draw({ onClose, onDone }: { onClose: () => void; onDone: (b: Blob) => v
   const draw = (to: { x: number; y: number }) => { const c = g(), from = line.current!; c.strokeStyle = pen; c.lineWidth = pen === "#ffffff" ? wide * 4 : wide; c.lineCap = "round"; c.beginPath(); c.moveTo(from.x, from.y); c.lineTo(to.x, to.y); c.stroke(); line.current = to; };
   const blob = () => new Promise<Blob>((r) => at.current!.toBlob((b) => r(b!), "image/png"));
   return (
-    <Dialog title={t("draw")} wide onClose={onClose} foot={<Button look="main" disabled={!strokes} onClick={() => void blob().then((b) => { void keepDraft(keep, { text: "" }); onDone(b); })}>{t("add")}</Button>}>
+    <Dialog title={t("draw")} wide onClose={onClose} foot={<Button look="main" disabled={!strokes} onClick={() => void blob().then((b) => { void keepDraft(keep, { text: "" }); onDone(b); })}>{t("drawn")}</Button>}>
       <div className="pens" role="group">
         {PENS.map((c) => <button type="button" key={c} aria-label={c} aria-pressed={pen === c} style={{ background: c }} onClick={() => setPen(c)} />)}
         <span className="space" />

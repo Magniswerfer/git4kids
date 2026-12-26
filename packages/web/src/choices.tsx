@@ -1,4 +1,5 @@
 // Two people wanted different things in the same place. The project runs on the newest one meanwhile.
+import { upper } from "@git4kids/desk/words";
 import { Suspense } from "react";
 import type { ChoiceView, Overview } from "@git4kids/desk/types";
 import { act, useData, usePress } from "./api.ts";
@@ -22,7 +23,7 @@ export function Choices({ overview: o, onClose }: { overview: Overview; onClose:
           <h3>{c.in}</h3>
           <div className="options">{c.options.map((x, i) => (
             <figure key={i} className={i === c.now ? "now" : ""}>
-              <figcaption><Face who={x.who} size={26} /><b>{x.who}</b>{alone(c) && <small>{sayWhen(lang, x.when)}</small>}{i === c.now && <em className="tag now">{t("usedNow")}</em>}</figcaption>
+              <figcaption><Face who={x.who} size={26} /><b>{x.who}</b>{alone(c) && <small>{upper(sayWhen(lang, x.when))}</small>}{i === c.now && <em className="tag now">{t("usedNow")}</em>}</figcaption>
               <div className="look">{x.script ? <Suspense fallback={null}><Script text={x.script} lang={lang} /></Suspense> : x.rows ? <Rows rows={x.rows} /> : x.media ? <Shown project={id} media={x.media} /> : <p className="value">{x.value}</p>}</div>
               <Button look={i === c.now ? "plain" : "main"} disabled={busy} onClick={() => pick(c, i)}>{alone(c) ? t(i === c.now ? "keepIdea" : "useIdea") : t(i === c.now ? "keepUsing" : "use", { who: x.who })}</Button>
             </figure>

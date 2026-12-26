@@ -104,6 +104,8 @@ export interface Card {
   choices: number;
   steps: number;
   folder?: string;
+  /** Put away by whoever uses this computer. */
+  away?: boolean;
   /** On a hub: shown to the class. */
   shown?: boolean;
 }

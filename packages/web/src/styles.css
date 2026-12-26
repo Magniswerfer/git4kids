@@ -124,6 +124,7 @@ button.cover:hover { transform: translateY(-9px); }
 
 /* ------------------------------------------------ the logbook */
 .log-head { display: flex; align-items: center; gap: 2px; padding: 8px 10px 0 80px; }
+.log-tools { display: flex; flex-wrap: wrap; gap: 0 6px; padding: 0 10px 0 72px; } .log-tools .button { padding: 3px 8px; font-size: 15px; }
 .chapters { display: flex; flex-wrap: wrap; gap: 5px; padding: 6px 14px 8px 80px; }
 .chapters button { padding: 3px 11px; border: 0; border-radius: 14px; background: #dde7f0; font-size: 15px; }
 .chapters button:hover { background: #c9d7e4; }
@@ -217,7 +218,7 @@ textarea:focus, input:not([type="checkbox"], [type="radio"]):focus { border-colo
   .me span:not(.faces) { display: none; } .me { padding: 5px; }
   .tabs { padding: 0 12px; }
   .slim span { display: none; } .slim { padding: 6px; min-width: 42px; }
-  .log-head, .chapters { padding-left: 16px; }
+  .log-head, .chapters { padding-left: 16px; } .log-tools { padding-left: 8px; }
   .book { grid-template-columns: minmax(0, 1fr); margin: 0; border-radius: 0; padding: 7px; }
   .page.project, .page.squared { border-radius: 4px; border: 0; }
   .side-project .page.squared, .side-logbook .page.project { display: none; }
@@ -246,4 +247,8 @@ textarea:focus, input:not([type="checkbox"], [type="radio"]):focus { border-colo
 .danger { color: var(--wrong); }
 summary { cursor: pointer; font-weight: 700; } details[open] summary { padding-bottom: 12px; } details { width: 100%; }
 .inline .button { flex: none; } .button { white-space: nowrap; } .old .button, .options .button { white-space: normal; }
-@media (max-width: 620px) { .composer .button { padding: 6px 8px; min-width: 38px; } .class-code, .pupils li { grid-template-columns: 1fr; } .big-code { font-size: 42px; } }
+@media (max-width: 620px) {
+  /* The paper gets the room: the rows above it scroll sideways instead of growing. */
+  .log-tools, .chapters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .log-tools > *, .chapters > * { flex: none; }
+  .composer { padding: 8px 10px; } .composer .tools .main:disabled { display: none; }
+  .composer .button { padding: 6px 8px; min-width: 38px; } .class-code, .pupils li { grid-template-columns: 1fr; } .big-code { font-size: 42px; } }

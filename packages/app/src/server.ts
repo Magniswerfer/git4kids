@@ -87,6 +87,11 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
         shelf.after(p.info.id);
         return json({ id: p.info.id });
       }
+      case "POST shelf": {
+        const { id, away } = readJson<{ id: string; away: boolean }>(body);
+        shelf.putAway(id, away);
+        return json({ ok: true });
+      }
       case "POST adopt": {
         const { dir } = readJson<{ dir: string }>(body);
         return json({ id: shelf.adopt(who, dir).info.id });
@@ -116,7 +121,8 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
         if (parts[2] === "club") return json(await clubOf(home, p, method, method === "GET" ? undefined : readJson(body)));
         if (method === "POST" && parts[2] === "share") { await shareWith(home, p); return json({ ok: true }); }
         // Anything saved from outside comes first, so it can never be overtaken by what happens here.
-        if (method !== "GET") shelf.takeIn(p.info.id);
+        // Before an idea is finished, what was saved in its folder a moment ago has to be in it.
+        if (method !== "GET") shelf.takeIn(p.info.id, parts[2] === "act" && ["keep", "aside"].includes(readJson<{ do: string }>(body).do));
         const r = answer(p, who, { method, path: parts.slice(2), query: url.searchParams, body }, { write: true }, home.settings.lang);
         if (r) { if (method !== "GET") shelf.after(p.info.id); return r; }
       }

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import type { Card, Hello } from "@git4kids/desk/types";
+import { upper } from "@git4kids/desk/words";
 import { bytesOf, call, changed, post, toBase64, useData, usePress } from "./api.ts";
 import { useHello } from "./hello.ts";
 import { HubShelf } from "./hub.tsx";
@@ -43,7 +44,7 @@ export function Cover({ card, onClick, by }: { card: Card; onClick: () => void; 
       <span className="label">
         <b>{card.name}</b>
         <span>{by ?? (card.people.join(", ") || t("never"))}</span>
-        <span>{card.last ? sayWhen(lang, card.last) : t("never")}</span>
+        <span>{card.last ? upper(sayWhen(lang, card.last)) : t("never")}</span>
       </span>
       {card.choices > 0 && <span className="flagged">{card.choices === 1 ? t("choices1") : t("choicesN", { n: card.choices })}</span>}
     </button>
@@ -61,9 +62,10 @@ export async function takeFiles(files: File[], go: (at: string) => void, t: Retu
 }
 
 export function Shelf() {
-  const { t, oops } = useT(), hello = useHello(), [, go] = useLocation();
-  const { data: cards, error } = useData<Card[]>("cards");
-  const [open, setOpen] = useState<"new" | "settings" | "who" | null>(null);
+  const { t, oops, lang } = useT(), hello = useHello(), [, go] = useLocation();
+  const { data: all, error } = useData<Card[]>("cards");
+  const [open, setOpen] = useState<"new" | "settings" | "who" | "away" | null>(null);
+  const cards = all?.filter((c) => !c.away), away = all?.filter((c) => c.away) ?? [];
   useEffect(() => { document.title = "git4kids"; }, []);
   const take = (files: File[]) => void takeFiles(files, go, t).catch((e) => tell(oops(e), undefined, true));
   return (
@@ -82,10 +84,11 @@ export function Shelf() {
           {cards?.map((c) => <Cover key={c.id} card={c} onClick={() => go(`/p/${c.id}`)} />)}
           {cards && <button type="button" className="cover blank" onClick={() => setOpen("new")}><Icon name="plus" size={34} /><b>{t("newProject")}</b></button>}
         </div>
-        {cards && <p className="under-shelf">{cards.length ? t("dropHere") : t("emptyShelf")} <Button icon="folder" onClick={() => pickFile("", take, { multiple: true })}>{t("pickFile")}</Button></p>}
+        {cards && <p className="under-shelf">{cards.length ? t("dropHere") : t("emptyShelf")} <Button icon="folder" onClick={() => pickFile("", take, { multiple: true })}>{t("pickFile")}</Button>{away.length > 0 && <Button onClick={() => setOpen("away")}>{t("drawer")} ({away.length})</Button>}</p>}
         <HubShelf />
       </main>
       {open === "new" && <NewProject onClose={() => setOpen(null)} onMade={(id) => go(`/p/${id}`)} count={cards?.length ?? 0} />}
+      {open === "away" && <Dialog title={t("drawer")} onClose={() => setOpen(null)}><p>{t("bookBack")}</p><ul className="old">{away.map((c) => <li key={c.id}><button type="button" onClick={() => void post("shelf", { id: c.id, away: false }).then(() => { changed("cards"); go(`/p/${c.id}`); }, (e: Error) => tell(oops(e), undefined, true))}><b>{c.name}</b><span>{[c.people.join(", "), sayWhen(lang, c.last)].filter(Boolean).join(", ")}</span></button></li>)}</ul></Dialog>}
       {open === "settings" && <Settings onClose={() => setOpen(null)} />}
       {open === "who" && <People onClose={() => setOpen(null)} />}
     </DropZone>
