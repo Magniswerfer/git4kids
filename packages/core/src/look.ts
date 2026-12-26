@@ -1,7 +1,7 @@
 // From the pile to something you can look at: a tree of things, plus any open choices.
 import { hashOf } from "./bytes.ts";
 import type { Entry, Node } from "./state.ts";
-import { State, apart, isLoose, saw } from "./state.ts";
+import { State, apart, byClock, isLoose, saw } from "./state.ts";
 import type { Change, Choice, Json, Note, Op, Thing } from "./types.ts";
 import { ROOT } from "./types.ts";
 import { weaveLine } from "./weave.ts";
@@ -101,7 +101,7 @@ function decide(node: Node, key: string, entries: Entry[], raw: Raw): Json {
   if (woven !== undefined) return woven;
   if (key === "name") return last.val;
 
-  const real = different.filter((e) => !same(e.val, before));
+  const real = different.filter((e) => !same(e.val, before)).sort((a, b) => byClock(a.by, b.by));
   if (real.length === 1) return real[0].val;
   // The same person on two computers: what they did last is what they want.
   if (new Set(real.map((e) => e.by.who)).size === 1) return real[real.length - 1].val;
@@ -184,7 +184,8 @@ function decideGone(state: State, raw: Raw): Set<string> {
       let kept = verdict.get(del.ids);
       if (kept === undefined) verdict.set(del.ids, (kept = state.saved(del)));
       if (!kept) { dead = true; continue; }
-      if (node.kind !== "line" || !droppedByDefault(state, del)) {
+      const instead = node.kind === "line" ? inItsPlace(state, del) : [];
+      if (!instead.length) {
         if (!asked.has(del.ids)) raw.notes.push({ k: "kept", thing: node.id, with: { by: del.by.id } });
         asked.add(del.ids);
         continue;
@@ -195,6 +196,7 @@ function decideGone(state: State, raw: Raw): Set<string> {
       asked.add(del.ids);
       const worker = del.ids.map((id) => state.nodes.get(id)).find((n) => n?.toucher && !saw(del.by, n.toucher) && n.toucher.id !== del.by.id)?.toucher;
       if (!worker || worker.who === del.by.who) continue;
+      const over = instead.filter((id) => { const n = state.nodes.get(id)!; return n.addedBy.id === del.by.id && !n.dels.length; });
       raw.choices.push({
         id: choiceId(del.ids[0], "keep", [del.by, worker]),
         kind: "keep",
@@ -206,7 +208,8 @@ function decideGone(state: State, raw: Raw): Set<string> {
           { value: "drop", who: del.by.who, change: del.by.id, when: del.by.when },
         ],
         now: 1,
-        picks: [[{ o: "back", ids: del.ids }], [{ o: "del", ids: del.ids }]],
+        // Taking the old one back means that what was written over it goes; both at once is nobody's idea.
+        picks: [[{ o: "back", ids: del.ids }, ...(over.length ? [{ o: "del" as const, ids: over }] : [])], [{ o: "del", ids: del.ids }]],
       });
     }
     if (dead) gone.add(node.id);
@@ -215,16 +218,18 @@ function decideGone(state: State, raw: Raw): Set<string> {
 }
 
 /** If the remover wrote something new in its place, their version is the one that works on its own. */
-function droppedByDefault(state: State, del: { by: Change; ids: string[] }): boolean {
+function inItsPlace(state: State, del: { by: Change; ids: string[] }): string[] {
   const first = state.nodes.get(del.ids[0]), last = state.nodes.get(del.ids[del.ids.length - 1]);
   const list = first && state.listOf(first);
-  if (!list || !last) return false;
-  const mine = (id: string | undefined) => {
+  if (!list || !last) return [];
+  const mine = (id: string | undefined): id is string => {
     const n = id === undefined ? undefined : state.nodes.get(id);
     return !!n && !n.ghost && n.addedBy.who === del.by.who && n.addedBy.stream === del.by.stream && Math.abs(n.addedBy.n - del.by.n) <= 40 && !del.ids.includes(n.id);
   };
-  const a = list.indexOf(first.id), b = list.indexOf(last.id);
-  return mine(list[a - 1]) || mine(list[b + 1]);
+  const out: string[] = [];
+  for (let i = list.indexOf(first.id) - 1; mine(list[i]); i--) out.unshift(list[i]);
+  for (let i = list.indexOf(last.id) + 1; mine(list[i]); i++) out.push(list[i]);
+  return out;
 }
 
 /**

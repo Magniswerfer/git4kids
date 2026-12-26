@@ -46,12 +46,12 @@ export function sayFact(f: Fact, lang: Lang): string {
       return `${list(p.filter(Boolean) as string[], da ? "og" : "and")}${inside(f.in)}`;
     }
     case "lines": {
+      if (f.text && !f.changed) return `${f.added ? (da ? "skrev" : "wrote") : da ? "slettede" : "deleted"} ${f.text}${inside(f.in)}`;
       const p = da
         ? [f.added && `skrev ${n(f.added, "linje", "linjer")}`, f.removed && `slettede ${n(f.removed, "linje", "linjer")}`, f.changed && `rettede ${n(f.changed, "linje", "linjer")}`]
         : [f.added && `wrote ${n(f.added, "line", "lines")}`, f.removed && `deleted ${n(f.removed, "line", "lines")}`, f.changed && `changed ${n(f.changed, "line", "lines")}`];
       return `${list(p.filter(Boolean) as string[], da ? "og" : "and")}${inside(f.in)}`;
     }
-    case "wrote": return da ? `skrev: ${f.text}` : `wrote: ${f.text}`;
     case "did": {
       const d = f.did;
       switch (d.k) {
@@ -73,7 +73,7 @@ export function sayFact(f: Fact, lang: Lang): string {
 export function sayFacts(facts: Fact[], lang: Lang, most = 3): string {
   const da = lang === "da", and = da ? "og" : "and";
   // Undoing as you go is part of making something; it only needs saying when nothing else happened.
-  const telling = facts.filter((f) => f.k !== "wrote" && !(f.k === "did" && (f.did.k === "undo" || f.did.k === "redo")));
+  const telling = facts.filter((f) => !(f.k === "did" && (f.did.k === "undo" || f.did.k === "redo")));
   const short = telling.length ? telling : facts.slice(0, 1);
   const said: string[] = [];
   let told = 0;

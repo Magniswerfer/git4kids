@@ -1,7 +1,7 @@
 // Code and other text: every line is a thing with its own identity.
 import { text, textOrNull, utf8 } from "../bytes.ts";
 import { lineUp, lineUpSimilar } from "../lineup.ts";
-import { apart, elsewhere } from "../state.ts";
+import { apart, byClock, elsewhere } from "../state.ts";
 import type { Thing } from "../types.ts";
 import { alike } from "../weave.ts";
 import type { Format, ReadTo, Shown } from "./format.ts";
@@ -10,7 +10,12 @@ import { addMark, extOf } from "./format.ts";
 const MAX_BYTES = 1_000_000;
 const MAX_LINES = 20_000;
 
-interface Line { i: string; t: string }
+interface Line {
+  i: string;
+  t: string;
+  /** What it said before somebody cleared it, most likely to type something else. */
+  was?: string;
+}
 
 function split(s: string): { eol: string; end: boolean; lines: Line[] } {
   const crlf = s.includes("\n") && !/(^|[^\r])\n/.test(s);
@@ -33,11 +38,12 @@ export const textFormat: Format = {
     const file: Thing = { id: to.was?.id ?? `f:${to.mint()}`, kind: "text", props: { name, "~eol": eol, "~end": end }, kids: {} };
     to.out.set(file.id, file);
     const old = (to.was?.kids.lines ?? []).map((id) => to.before.get(id)!);
-    const ids = matchLines(old.map((l) => ({ i: String(l.props.i), t: String(l.props.t) })), lines);
+    const ids = matchLines(old.map((l) => ({ i: String(l.props.i), t: String(l.props.t), ...(l.props["~was"] ? { was: String(l.props["~was"]) } : {}) })), lines);
     if (lines.length) {
       file.kids.lines = lines.map((l, n) => {
-        const id = ids[n] >= 0 ? old[ids[n]].id : to.mint();
-        to.out.set(id, { id, kind: "line", props: { i: l.i, t: l.t }, kids: {} });
+        const before = ids[n] >= 0 ? old[ids[n]] : undefined, id = before?.id ?? to.mint();
+        const was = before && !l.t ? String(before.props.t) || before.props["~was"] : null;
+        to.out.set(id, { id, kind: "line", props: { i: l.i, t: l.t, ...(was ? { "~was": was } : {}) }, kids: {} });
         return id;
       });
     }
@@ -83,6 +89,11 @@ export function matchLines(old: Line[], now: Line[]): number[] {
   };
   gaps((as, bs) => { for (const [x, y] of lineUp(as, bs, (p, q) => old[p].t === now[q].t)) pair(as[x], bs[y]); });
   gaps((as, bs) => {
+    // One line gone and one new right there: that is the same line, typed again.
+    // An empty line is anybody's, unless it was cleared to make room for the new words.
+    const was = as.filter((a) => old[a].t || old[a].was), is = bs.filter((b) => now[b].t);
+    if (was.length === 1 && is.length === 1) { pair(was[0], is[0]); return; }
+    if (as.length === 1 && bs.length === 1 && was.length) { pair(as[0], bs[0]); return; }
     for (const [x, y] of lineUpSimilar(as, bs, (p, q) => (old[p].t.trim() && now[q].t.trim() ? alike(old[p].t, now[q].t) : 0), 0.55)) pair(as[x], bs[y]);
   });
 
@@ -172,10 +183,11 @@ function settleTwice(file: Thing, shown: Shown): void {
       if (shown.state.unmet(by(ids[first]), by(ids[k]))) idsB.forEach((i) => hide.add(i));
       continue;
     }
-    idsA.forEach((i) => { hide.add(i); shown.waiting.add(i); });
+    // The newest is used, the other one waits.
+    const [ca, cb] = [by(ids[first]), by(ids[k])], now = byClock(ca, cb) < 0 ? 1 : 0;
+    (now ? idsA : idsB).forEach((i) => { hide.add(i); shown.waiting.add(i); });
     shown.clashes.push([ids[first], ids[k]]);
-    const [ca, cb] = [by(ids[first]), by(ids[k])];
-    found.set(key, k);
+    if (now) found.set(key, k);
     if (!elsewhere(ca, cb)) continue;
     shown.choices.push({
       id: `twice:${ids[first]}:${ids[k]}`, kind: "twice", thing: ids[first], key: m[1] ?? m[2], before: null,
@@ -183,7 +195,7 @@ function settleTwice(file: Thing, shown: Shown): void {
         { value: idsA.map((i) => sayLine(shown.things.get(i)!)).join("\n"), who: ca.who, change: ca.id, when: ca.when },
         { value: idsB.map((i) => sayLine(shown.things.get(i)!)).join("\n"), who: cb.who, change: cb.id, when: cb.when },
       ],
-      now: 1,
+      now,
       picks: [[{ o: "del", ids: idsB }], [{ o: "del", ids: idsA }]],
     });
   }

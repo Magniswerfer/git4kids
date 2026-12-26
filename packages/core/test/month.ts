@@ -119,8 +119,9 @@ export function month(s: Setup, seed: number): Outcome {
       if (c.small) { mentioned.add(c.id); continue; }
       asked.add(c.id);
       what.push(`${c.kind} ${c.key}: ${JSON.stringify(c.before)} -> ${c.options.map((o) => `${o.who} ${JSON.stringify(o.value)}`).join(" | ")}`.slice(0, 260));
-      const pick = d() < 0.5 ? 0 : c.options.length - 1;
-      for (const op of p.shown(MAIN).choices.find((x) => x.id === c.id)!.picks[pick]) if (op.o === "del") op.ids.forEach((id) => takenAway.add(id));
+      const pick = d() < 0.5 ? 0 : c.options.length - 1, still = p.choices(MAIN).find((x) => x.id === c.id);
+      if (!still) continue; // the answer to another one settled this one too
+      for (const op of still.picks[pick]) if (op.o === "del") op.ids.forEach((id) => takenAway.add(id));
       p.choose(MAIN, who, c.id, pick, when);
     }
   };

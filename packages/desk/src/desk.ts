@@ -172,18 +172,15 @@ export function safeName(name: string): string {
 
 export function act(p: Project, who: string, a: Act, when = Date.now()): { lane?: string; page?: string; star?: string } {
   switch (a.do) {
-    case "undo": case "redo": {
-      const c = a.do === "undo" ? p.undo(a.lane, who, when) : p.redo(a.lane, who, when);
-      if (c?.did && "of" in c.did) for (const id of c.did.of) for (const op of p.change(id)?.ops ?? []) if (op.o === "join" && a.do === "undo") p.reopen(who, op.lane);
+    case "undo": case "redo": case "back": case "off": case "on": {
+      const before = p.keptIn(a.lane);
+      if (a.do === "undo") p.undo(a.lane, who, when);
+      else if (a.do === "redo") p.redo(a.lane, who, when);
+      else if (a.do === "back") p.goBack(a.lane, who, a.moment, when);
+      else if ("changes" in a) (a.do === "off" ? p.switchOff(a.lane, who, a.changes, when) : p.switchOn(a.lane, who, a.changes, when));
+      p.followSwitches(who, a.lane, before);
       return {};
     }
-    case "back": p.goBack(a.lane, who, a.moment, when); return {};
-    case "off": {
-      p.switchOff(a.lane, who, a.changes, when);
-      for (const id of a.changes) for (const op of p.change(id)?.ops ?? []) if (op.o === "join") p.reopen(who, op.lane);
-      return {};
-    }
-    case "on": p.switchOn(a.lane, who, a.changes, when); return {};
     case "try": return { lane: p.tryOut(who, clean(a.name) || "?", a.lane, when).id };
     case "keep": case "aside": {
       const l = p.lane(a.lane);

@@ -302,6 +302,19 @@ export class Project {
     this.setLane(who, { ...this.lane(id), is: "open" });
   }
 
+  /** The try-outs that are in the project now because they were kept. */
+  keptIn(laneId: string): Set<string> {
+    const v = this.view(laneId);
+    return new Set(v.changes.flatMap((c) => (v.off.has(c.id) ? [] : c.ops.flatMap((o) => (o.o === "join" ? [o.lane] : [])))));
+  }
+
+  /** After switching or undoing: a try-out that fell out again is open, one that is back in is finished. */
+  followSwitches(who: string, laneId: string, before: Set<string>): void {
+    const after = this.keptIn(laneId);
+    for (const l of before) if (!after.has(l) && this.lanes.get(l)?.is === "kept") this.reopen(who, l);
+    for (const l of after) if (!before.has(l) && this.lanes.get(l)?.is === "open") this.setLane(who, { ...this.lane(l), is: "kept" });
+  }
+
   /** Bring one change (or a few) from anywhere into this lane, without the rest. */
   bring(who: string, into: string, from: string, changeIds: string[], when = Date.now()): Change | null {
     const here = this.current(into).state, there = this.shown(from).things;
@@ -357,8 +370,8 @@ export class Project {
     };
     for (const s of this.streams.keys()) if (lanesIn.has(laneOf(s))) { const n = lengthOf(s); if (n) seen[s] = n; }
 
-    let off = new Set<string>();
-    for (let round = 0; round < 12; round++) {
+    /** Everything a try-out that was kept brings along, and what was kept into it before that. */
+    const reach = (counts: (c: Change) => boolean): Seen => {
       const total: Seen = { ...seen };
       let grew = true;
       while (grew) {
@@ -366,8 +379,10 @@ export class Project {
         for (const s of Object.keys(total)) {
           for (const c of (this.streams.get(s) ?? []).slice(0, total[s])) {
             for (const op of c.ops) {
-              if (op.o !== "join" || off.has(c.id)) continue;
+              if (op.o !== "join" || !counts(c)) continue;
               for (const j in op.with) {
+                // Only its own work: what it had seen of other try-outs has a switch of its own.
+                if (laneOf(j) !== op.lane) continue;
                 const n = Math.min(op.with[j], lengthOf(j));
                 if (n < op.with[j]) short = true;
                 if (n > (total[j] ?? 0)) { total[j] = n; grew = true; }
@@ -376,14 +391,16 @@ export class Project {
           }
         }
       }
-      const changes = this.gather(total);
-      const nowOff = switchedOff(changes);
-      const settled = nowOff.size === off.size && [...nowOff].every((x) => off.has(x));
-      off = nowOff;
-      if (settled) return { changes, off, seen: total, lanes: lanesIn, short };
-    }
-    const changes = this.gather(seen);
-    return { changes, off, seen, lanes: lanesIn, short };
+      return total;
+    };
+    // The work of a try-out that was kept and then switched off stays in the list, switched off,
+    // so that its neighbours keep their place and it can come back to exactly where it was.
+    const all = reach(() => true), changes = this.gather(all);
+    const word = whoSwitchedOff(changes);
+    const kept = reach((c) => !word.has(c.id));
+    const off = new Set(word.keys());
+    for (const c of changes) if (c.n > (kept[c.stream] ?? 0)) off.add(c.id);
+    return { changes, off, seen: all, lanes: lanesIn, short };
   }
 
   private gather(seen: Seen): Change[] {
@@ -755,8 +772,15 @@ export class Project {
     const now = this.view(laneId), then = this.view(laneId, moment);
     const had = new Set(then.changes.map((c) => c.id));
     const want = new Set(then.off);
-    for (const c of now.changes) if (!had.has(c.id) && c.ops.some((o) => o.o !== "off" && o.o !== "on")) want.add(c.id);
-    const off = [...want].filter((x) => !now.off.has(x)), on = [...now.off].filter((x) => !want.has(x));
+    for (const c of now.changes) {
+      if (had.has(c.id) || !c.ops.some((o) => o.o !== "off" && o.o !== "on")) continue;
+      // What had to make way in a save, and came right back, is not something that happened later.
+      if (c.did?.k === "room" && c.did.of.every((x) => had.has(x))) continue;
+      want.add(c.id);
+    }
+    // What a try-out brought along goes and comes with the moment it was kept.
+    const here = (id: string) => now.lanes.has(laneOf(id));
+    const off = [...want].filter((x) => !now.off.has(x) && here(x)), on = [...now.off].filter((x) => !want.has(x) && here(x));
     const ops: Op[] = [];
     if (off.length) ops.push({ o: "off", changes: off });
     if (on.length) ops.push({ o: "on", changes: on });
@@ -797,12 +821,12 @@ export class Project {
     return this.streams.get(stream)?.[n - 1];
   }
 
-  /** The person's own latest work that is still switched on: what the Undo button means. */
+  /** The last thing this person did that still counts, whatever it was: what the Undo button means. */
   latestBy(laneId: string, who: string): Change | undefined {
     const v = this.view(laneId);
     for (let i = v.changes.length - 1; i >= 0; i--) {
       const c = v.changes[i];
-      if (c.who === who && !v.off.has(c.id) && laneOf(c.stream) === laneId && c.did?.k !== "room" && c.ops.some((o) => o.o !== "off" && o.o !== "on")) return c;
+      if (c.who === who && !v.off.has(c.id) && laneOf(c.stream) === laneId && !["undo", "redo", "room"].includes(c.did?.k ?? "")) return c;
     }
     return undefined;
   }
@@ -858,11 +882,25 @@ export function offering(copy: Project, home: Project, lane: Lane): { records: s
   return { records: out.map((r) => JSON.stringify(r)), blobs: copy.store.blobs().filter((h) => !home.store.hasBlob(h)).map((h) => copy.store.blob(h)!) };
 }
 
-function switchedOff(changes: Change[]): Set<string> {
-  const off = new Set<string>();
-  for (const c of changes) for (const op of c.ops) {
-    if (op.o === "off") for (const id of op.changes) off.add(id);
-    else if (op.o === "on") for (const id of op.changes) off.delete(id);
+/**
+ * What is switched off, and by which change. Switching is a change like any other, so it can be
+ * switched off too, and then it does not count. The latest word goes first, since only something
+ * later can have switched it off.
+ */
+export function whoSwitchedOff(changes: Change[]): Map<string, Change> {
+  const off = new Map<string, Change>(), told = new Set<string>();
+  for (let i = changes.length - 1; i >= 0; i--) {
+    const c = changes[i];
+    if (off.has(c.id)) continue;
+    for (let k = c.ops.length - 1; k >= 0; k--) {
+      const op = c.ops[k];
+      if (op.o !== "off" && op.o !== "on") continue;
+      for (const id of op.changes) {
+        if (told.has(id)) continue;
+        told.add(id);
+        if (op.o === "off") off.set(id, c);
+      }
+    }
   }
   return off;
 }

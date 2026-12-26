@@ -4,7 +4,7 @@
 import { apart } from "./state.ts";
 import type { Node, State } from "./state.ts";
 import type { Page, Project, Star } from "./project.ts";
-import { MAIN, laneOf, momentAfter } from "./project.ts";
+import { MAIN, laneOf, momentAfter, whoSwitchedOff } from "./project.ts";
 import type { Change, Did, Json, Seen } from "./types.ts";
 import { ROOT } from "./types.ts";
 
@@ -14,8 +14,7 @@ export type Fact =
   | { k: "redrawn"; what: "costume" | "backdrop" | "sound"; name: string; in?: string }
   | { k: "value"; in: string; from: string; to: string; of?: string }
   | { k: "blocks"; in: string; added: number; removed: number; moved: number }
-  | { k: "lines"; in: string; added: number; removed: number; changed: number }
-  | { k: "wrote"; in: string; text: string }
+  | { k: "lines"; in: string; added: number; removed: number; changed: number; text?: string }
   | { k: "did"; did: Did };
 export type What = "file" | "sprite" | "costume" | "backdrop" | "sound" | "variable" | "list" | "message" | "script" | "block" | "function" | "comment";
 
@@ -26,12 +25,15 @@ export interface Step {
   lane: string;
   start: number;
   end: number;
+  /** What its switch works on: everything in it, apart from what was undone on the way. */
   changes: string[];
   /** The project just after, and the same without this step (so what others did meanwhile is in both). */
   before: Seen;
   after: Seen;
   facts: Fact[];
   off: "all" | "some" | null;
+  /** Who switched it off. */
+  offBy?: string;
 }
 
 export type Entry =
@@ -48,44 +50,95 @@ const joined = (a: Seen, b: Seen): Seen => {
   return out;
 };
 
-/** Groups what one person did in one go. */
+/** Switching and undoing show on the steps they are about; lines of their own would only be clutter. */
+const quiet = (c: Change): boolean => ["undo", "redo", "off", "on"].includes(c.did?.k ?? "");
+
+/** Which places a change was made in: lines close to each other in a file, or one script, or one drawing. */
+function placesIn(state: State): (c: Change) => { at: string[]; around: string[] } {
+  const row = new Map<string, number>();
+  const rowOf = (n: Node): number => {
+    if (!row.has(n.id)) (state.listOf(n) ?? []).forEach((id, i) => row.set(id, i));
+    return row.get(n.id) ?? -1;
+  };
+  return (c) => {
+    const at = new Set<string>(), around = new Set<string>();
+    const touch = (id: string) => {
+      const n = state.nodes.get(id);
+      if (!n) return;
+      if (n.kind === "line") {
+        const i = rowOf(n);
+        at.add(`${n.parent} ${i}`);
+        for (let k = -3; k <= 3; k++) around.add(`${n.parent} ${i + k}`);
+        return;
+      }
+      for (let x: Node | undefined = n, hops = 0; x && x.id !== ROOT && hops < 5000; hops++, x = state.nodes.get(x.parent)) {
+        const up = state.nodes.get(x.parent);
+        if (x.kind === "block" && up) continue;
+        at.add(x.id); around.add(x.id);
+        return;
+      }
+    };
+    for (const op of c.ops) {
+      if (op.o === "set") { if (op.key[0] !== "~") touch(op.id); }
+      else if (op.o === "add" || op.o === "move") touch(op.id);
+      else if (op.o === "del" || op.o === "back") op.ids.forEach(touch);
+    }
+    return { at: [...at], around: [...around] };
+  };
+}
+
+/** Groups what one person did in one place in one go. Each of these gets a switch of its own. */
 export function stepsOf(p: Project, lane: string): Step[] {
   const v = p.view(lane);
-  const out: Step[] = [];
-  const open = new Map<string, Step>();
   const { state } = p.shown(lane);
-  const parts = new Map<Step, Change[]>();
-  const stars = [...p.stars.values()].filter((s) => s.lane === lane && !s.removed).map((s) => s.when).sort((a, b) => a - b);
+  const wordOn = whoSwitchedOff(v.changes);
+  const places = placesIn(state);
+  type Sitting = { step: Step; parts: Change[]; around: Set<string> };
+  const out: Sitting[] = [];
+  const open = new Map<string, Sitting>();
+  // A star, or something written down, is about what was there at that point. What comes after is something new.
+  const marks: { when: number; who: string | null }[] = [...p.stars.values()].filter((s) => s.lane === lane && !s.removed).map((s) => ({ when: s.when, who: null }));
+  for (const x of p.pages.values()) if (x.lane === lane && !x.removed && x.kind !== "tip" && x.kind !== "feedback") marks.push({ when: x.when, who: x.who });
   for (const c of v.changes) {
-    if (laneOf(c.stream) !== lane) continue;
+    if (laneOf(c.stream) !== lane || quiet(c)) continue;
     // The same person at the same computer, also when an editor and a folder were saved side by side.
     const key = `${c.who}|${c.stream.replace(/\.\d+$/, "")}`;
     const last = open.get(key);
-    const plain = !c.did || ["undo", "redo", "room"].includes(c.did.k);
-    // Undoing something that was made a moment ago is part of the same sitting.
-    const fits = last && plain && Math.abs(c.when - last.end) < PAUSE && c.when - last.start < LONGEST && !stars.some((t) => t > last.end && t <= c.when);
+    if (c.did?.k === "room" && last?.parts.some((x) => c.did!.k === "room" && (c.did as { of: string[] }).of.includes(x.id))) { last.parts.push(c); continue; }
+    const { at, around } = places(c);
+    const fits = last && !c.did && Math.abs(c.when - last.step.end) < PAUSE && c.when - last.step.start < LONGEST
+      && (!at.length || at.some((x) => last.around.has(x)))
+      && !marks.some((m) => m.when > last.step.end && m.when <= c.when && (m.who === null || m.who === c.who));
     if (fits) {
-      last.changes.push(c.id);
-      last.end = Math.max(last.end, c.when);
-      last.after = joined(last.after, momentAfter(c));
-      parts.get(last)!.push(c);
+      last.parts.push(c);
+      last.step.end = Math.max(last.step.end, c.when);
+      around.forEach((x) => last.around.add(x));
       continue;
     }
-    const step: Step = { id: c.id, who: c.who, lane, start: c.when, end: c.when, changes: [c.id], before: c.seen, after: momentAfter(c), facts: [], off: null };
-    out.push(step);
-    parts.set(step, [c]);
+    const now: Sitting = { step: { id: c.id, who: c.who, lane, start: c.when, end: c.when, changes: [], before: c.seen, after: c.seen, facts: [], off: null }, parts: [c], around: new Set(around) };
+    out.push(now);
     // What a project started out as stands alone; otherwise "made the file" would hide the first work on it.
-    if (plain && c !== v.changes[0]) open.set(key, step);
+    if (!c.did && c !== v.changes[0]) open.set(key, now);
     else open.delete(key);
   }
-  for (const s of out) {
-    const off = s.changes.filter((c) => v.off.has(c)).length;
-    s.off = off === 0 ? null : off === s.changes.length ? "all" : "some";
-    s.facts = factsOf(state, parts.get(s)!);
+  for (const { step: s, parts } of out) {
+    const undone = (c: Change) => wordOn.get(c.id)?.did?.k === "undo";
+    const real = parts.filter((c) => c.did?.k !== "room");
+    // What was undone on the way is not part of the step any more: its switch must never put that back.
+    const live = real.some((c) => !undone(c)) ? real.filter((c) => !undone(c)) : real;
+    const mine = parts.filter((c) => live.includes(c) || (c.did?.k === "room" && c.did.of.every((x) => live.some((l) => l.id === x))));
+    s.changes = mine.map((c) => c.id);
+    const off = live.filter((c) => wordOn.has(c.id));
+    s.off = off.length === 0 ? null : off.length === live.length ? "all" : "some";
+    const by = off.length ? wordOn.get(off.at(-1)!.id)!.who : undefined;
+    if (by) s.offBy = by;
+    s.facts = factsOf(state, mine);
+    s.after = momentAfter(mine[mine.length - 1]);
+    for (const c of mine) s.after = joined(s.after, momentAfter(c));
     s.before = { ...s.after };
-    for (const c of parts.get(s)!) if (c.n - 1 < (s.before[c.stream] ?? 0)) { if (c.n > 1) s.before[c.stream] = c.n - 1; else delete s.before[c.stream]; }
+    for (const c of parts) if (c.n - 1 < (s.before[c.stream] ?? 0)) { if (c.n > 1) s.before[c.stream] = c.n - 1; else delete s.before[c.stream]; }
   }
-  return out.filter((s) => s.facts.length);
+  return out.map((x) => x.step).filter((s) => s.facts.length);
 }
 
 /** Everything in a lane, oldest first: what the project noticed, and what people wrote. */
@@ -163,12 +216,11 @@ export function factsOf(state: State, changes: Change[]): Fact[] {
     return false;
   };
   const blocks = new Map<string, { added: number; removed: number; moved: number }>();
-  const lines = new Map<string, { added: number; removed: number; changed: number }>();
+  const lines = new Map<string, { added: number; removed: number; changed: number; text?: string }>();
   const home = (id: string) => nameOf(homeOf(state, id));
   const count = <T extends object>(m: Map<string, T>, k: string, zero: T): T => { let x = m.get(k); if (!x) m.set(k, (x = zero)); return x; };
   const inBlocks = (id: string) => count(blocks, home(id), { added: 0, removed: 0, moved: 0 });
   const inLines = (id: string) => count(lines, home(id), { added: 0, removed: 0, changed: 0 });
-  const wrote: Fact[] = [];
 
   const each = (ids: Set<string>, k: "new" | "gone") => {
     for (const id of ids) {
@@ -178,10 +230,11 @@ export function factsOf(state: State, changes: Change[]): Fact[] {
       else if (n.kind === "line") {
         const t = String(newest(n, "t") ?? "");
         if (!t.trim()) continue;
-        inLines(id)[k === "new" ? "added" : "removed"]++;
-        const f = FUNCTION.exec(t);
-        if (f) facts.push({ k, what: "function", name: f[1], in: home(id) });
-        else if (k === "new" && wrote.length < 1) wrote.push({ k: "wrote", in: home(id), text: t.slice(0, 80) });
+        const l = inLines(id), f = FUNCTION.exec(t);
+        if (f) { facts.push({ k, what: "function", name: f[1], in: home(id) }); continue; }
+        l[k === "new" ? "added" : "removed"]++;
+        // One line is best told by saying what it says.
+        l.text ??= t.length > 60 ? `${t.slice(0, 57)}…` : t;
       } else if (n.parent === ROOT) facts.push({ k, what: "file", name: nameOf(n) });
       else if (MEDIA[n.kind]) facts.push({ k, what: n.kind === "costume" && get(n.parent)?.kind === "stage" ? "backdrop" : MEDIA[n.kind], name: n.kind === "comment" ? String(newest(n, "text") ?? "").slice(0, 60) : nameOf(n), ...(n.kind === "sprite" ? {} : { in: home(id) }) });
     }
@@ -208,8 +261,12 @@ export function factsOf(state: State, changes: Change[]): Fact[] {
   if (values.length <= 3) facts.push(...values);
   else for (const f of values) if (f.k === "value" && f.of !== undefined) count(blocks, f.in, { added: 0, removed: 0, moved: 0 }).moved++;
   for (const [name, n] of blocks) if (n.added + n.removed + n.moved) facts.push({ k: "blocks", in: name, ...n });
-  for (const [name, n] of lines) if (n.added + n.removed || (n.changed && values.length > 3)) facts.push({ k: "lines", in: name, ...n });
-  return [...did, ...facts, ...wrote];
+  for (const [name, n] of lines) {
+    // Lines that were changed are told one by one when there are only a few.
+    const changed = values.length > 3 ? n.changed : 0;
+    if (n.added + n.removed + changed) facts.push({ k: "lines", in: name, added: n.added, removed: n.removed, changed, ...(n.added + n.removed === 1 && n.text ? { text: n.text } : {}) });
+  }
+  return [...did, ...facts];
 }
 
 // ------------------------------------------------------------ finding things

@@ -39,6 +39,13 @@ export const apart = (c: Change, d: Change): boolean => c.id !== d.id && !saw(c,
 export const inOrder = (a: Change, b: Change): number =>
   a.at - b.at || (a.stream < b.stream ? -1 : a.stream > b.stream ? 1 : a.n - b.n);
 
+/**
+ * Which of two ideas for the same place is the newest, for picking the one to use meanwhile. By the
+ * clock, because that is what people mean by it. If a clock is wrong it is still the same on every
+ * computer, and still only a first guess.
+ */
+export const byClock = (a: Change, b: Change): number => a.when - b.when || inOrder(a, b);
+
 /** Two people, or one person at two computers: nobody has had both in front of them. */
 export const elsewhere = (a: Change, b: Change): boolean => a.who !== b.who || computerOf(a) !== computerOf(b);
 const computerOf = (c: Change): string => c.stream.slice(c.stream.lastIndexOf("~") + 1).replace(/\.\d+$/, "");
