@@ -24,7 +24,7 @@ The language follows the computer, Danish or English, and can be changed in the 
 **A project is a pile of small changes, and every change has a switch.**
 
 - Everything is saved by itself. There is no "commit" to remember.
-- The logbook writes down each step. Beside every step sits a switch. Off takes out *just that step*, and everything made after it stays.
+- The logbook writes down each step. Beside every step sits a switch. Off takes out *just that step*, and what was made after it stays. If a later step was built on it, git4kids says so first.
 - To try something crazy, press **Try an idea**: it gets a tab and a folder of its own. The project is not touched, and the idea keeps up with it by itself. Keep it, or put it away. It is never thrown out.
 - **Undo** takes back the last thing you did, whatever it was: some typing, a switch, going back, keeping an idea.
 - When two people have worked on the same project, the two piles become one. It is a pile of changes, so that cannot fail.
@@ -61,6 +61,8 @@ That is six teams of each kind. Kids who are online, or put their work together 
 - A change is on the disk before the screen says "Saved". If the power goes halfway through, only the half-written end is repaired; the rest is read as it was.
 - Typing is noted in the browser on every key press and handed over about a second later. If the program or the browser dies, it is handed over next time.
 - Settings can point to a second place, such as a USB stick or a cloud folder, where everything is kept as well. If one copy is damaged, it is mended from the other.
+- **Find** looks through everything that was ever there, and gets it back with one press.
+- Work saved from a window that has been open for a long time never takes newer work away.
 - Projects can be put away from the shelf, and come back whole.
 - Files git4kids does not understand are kept byte for byte.
 

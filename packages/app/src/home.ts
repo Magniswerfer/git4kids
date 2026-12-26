@@ -91,6 +91,16 @@ export class Home {
   folders(): Record<string, Record<string, FolderNote>> { return readJsonFile(this.foldersFile, {}); }
   keepFolders(all: Record<string, Record<string, FolderNote>>): void { writeWhole(this.foldersFile, JSON.stringify(all)); }
 
+  /** What has been looked at in Downloads, so that a save made while git4kids was closed is found the next time. */
+  looked(): { since: number; done: [string, string][] } {
+    const file = path.join(this.data, "downloads.json"), was = readJsonFile<{ since?: number; done?: [string, string][] }>(file, {});
+    if (typeof was.since === "number" && Array.isArray(was.done)) return { since: was.since, done: was.done };
+    const now = { since: Date.now() - 60_000, done: [] };
+    this.keepLooked(now);
+    return now;
+  }
+  keepLooked(x: { since: number; done: [string, string][] }): void { writeWhole(path.join(this.data, "downloads.json"), JSON.stringify(x)); }
+
   /** Places that would make a good second copy, if this computer has any of them. */
   goodPlaces(): string[] {
     const home = os.homedir(), out: string[] = [];

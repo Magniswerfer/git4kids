@@ -128,6 +128,8 @@ export const W = {
   getBack: ["Get it back", "Hent det tilbage"],
   gotBack: ["It is back.", "Det er tilbage."],
   present: ["Show it to others", "Vis det frem"],
+  wasSound: ["A recording. It can be heard in git4kids.", "En optagelse. Den kan høres i git4kids."],
+  wasFilm: ["A film. It can be seen in git4kids.", "En film. Den kan ses i git4kids."],
   print: ["Print", "Udskriv"],
   bugHunt: ["When did it break?", "Hvornår gik det i stykker?"],
   edit: ["Change", "Ret"],

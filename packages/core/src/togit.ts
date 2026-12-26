@@ -14,6 +14,8 @@ export interface GitWords {
   /** One line about what happened in a step. */
   step: (s: Step) => string;
   joined: (name: string) => string;
+  /** For the last commit of an idea, when the project has moved on meanwhile. */
+  along: string;
 }
 
 /** `files` is a folder with a `.git` in it, ready to be put on disk or in a zip. */
@@ -84,9 +86,13 @@ export function toGit(p: Project, words: GitWords): Map<string, Uint8Array> {
     written.push({ step: s, id });
   }
   // The last commit is exactly what is there now, whatever order things arrived in.
-  for (const [lane, h] of heads) {
+  // An idea has what is new in the project too: that makes it a merge, as it would have been in Git.
+  const depth = (l: string, hops = 0): number => { const on = p.lanes.get(l)?.on; return on === undefined || hops > 50 ? hops : depth(on, hops + 1); };
+  for (const [lane, h] of [...heads].sort((a, b) => depth(a[0]) - depth(b[0]))) {
     const now = p.filesAt(lane);
-    if (!sameFiles(now, p.filesAt(lane, h.seen))) h.id = commit(now, [h.id], h.last.who, h.last.end, words.step(h.last));
+    if (sameFiles(now, p.filesAt(lane, h.seen))) continue;
+    const on = p.lanes.get(lane)?.on, under = on === undefined ? undefined : heads.get(on);
+    h.id = commit(now, under ? [h.id, under.id] : [h.id], h.last.who, Math.max(h.last.end, under?.last.end ?? 0), under ? words.along : words.step(h.last));
   }
 
   const names = new Map<string, string>([[MAIN, "main"]]);

@@ -93,7 +93,7 @@ function exported(p: Project, lane: string, as: string, lang: Lang): Reply {
   if (as === "zip") return bytes(zipped(p.filesAt(lane) as Files, name), "application/zip", { name: `${name}.zip` });
   if (as === "pile") return bytes(packPile(p.store.records(), p.store.blobs().map((h) => p.store.blob(h)!)), "application/octet-stream", { name: `${name}.g4k` });
   if (as === "git") {
-    const files = toGit(p, { step: (s) => upper(sayFacts(s.facts, lang)), joined: (n) => (lang === "da" ? `Beholdt idéen ${n}` : `Kept the idea ${n}`) });
+    const files = toGit(p, { step: (s) => upper(sayFacts(s.facts, lang)), joined: (n) => (lang === "da" ? `Beholdt idéen ${n}` : `Kept the idea ${n}`), along: lang === "da" ? "Tog det nyeste fra projektet med" : "Brought along what is new in the project" });
     return bytes(zipped(files, name), "application/zip", { name: `${name} (git).zip` });
   }
   throw new Oops("That kind of file cannot be made");

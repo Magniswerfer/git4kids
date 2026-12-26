@@ -46,6 +46,7 @@ export function PrintLog({ id }: { id: string }) {
   if (!o || !story) return null;
   const all = withChapters(story);
   let chapter: string | undefined = "?";
+  const label = (p: Page) => (p.about ? t(p.about.chose === "kept" ? "keptAbout" : "asideAbout") : p.kind === "tip" ? t("tip") : p.kind === "feedback" ? t("feedback") : p.kind === "sound" ? t("wasSound") : p.kind === "video" ? t("wasFilm") : null);
   return (
     <main className="print">
       <nav><Button icon="back" onClick={() => go(`/p/${id}`)}>{t("prev")}</Button><Button look="main" onClick={() => print()}>{t("print")}</Button></nav>
@@ -57,7 +58,7 @@ export function PrintLog({ id }: { id: string }) {
         return <div key={i}>{head && <h2>{head.name}</h2>}
           {e.t === "step" ? <p className="done"><time>{new Date(e.when).toLocaleString(lang === "da" ? "da-DK" : "en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</time> {e.step.who} {sayFacts(e.step.facts, lang)}</p>
             : e.t === "star" ? <p className="done"><b>★ {e.star.name}</b></p>
-            : <article>{e.page.ask && <h3>{e.page.ask}</h3>}{e.page.kind !== "sound" && e.page.kind !== "video" && <PageMedia project={id} page={e.page} />}{e.page.text && <p>{e.page.text}</p>}<footer>{e.page.who}, {new Date(e.when).toLocaleDateString(lang === "da" ? "da-DK" : "en-GB", { day: "numeric", month: "long", year: "numeric" })}</footer></article>}
+            : <article>{label(e.page) && <p className="done"><b>{label(e.page)}</b></p>}{e.page.ask && <h3>{e.page.ask}</h3>}{e.page.kind !== "sound" && e.page.kind !== "video" && <PageMedia project={id} page={e.page} />}{e.page.text && <p>{e.page.text}</p>}<footer>{e.page.who}, {new Date(e.when).toLocaleDateString(lang === "da" ? "da-DK" : "en-GB", { day: "numeric", month: "long", year: "numeric" })}</footer></article>}
         </div>;
       })}
     </main>

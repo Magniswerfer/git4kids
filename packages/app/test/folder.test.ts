@@ -220,6 +220,41 @@ test("two games that began the same way: the friend's one is not taken for mine"
   delete process.env.GIT4KIDS_DOWNLOADS;
 });
 
+test("saved from Scratch in the browser while git4kids was closed", () => {
+  const { shelf, home, dir } = computer();
+  const downloads = process.env.GIT4KIDS_DOWNLOADS = path.join(dir, "Downloads");
+  fs.mkdirSync(downloads);
+  const files = starter("scratch", "en", "Pirate"), [name, bytes] = [...files][0];
+  const id = shelf.create("Ada", "Pirate", "scratch", "red", files).info.id;
+  shelf.tick();
+  shelf.close();
+  const put = (file: string, x: number, ago: number) => {
+    const { json, files: assets } = openSb3(bytes)!;
+    delete assets["project.json"];
+    json.targets[1].blocks.somethingOfMyOwn1234 = { opcode: "motion_movesteps", next: null, parent: null, inputs: { STEPS: [1, [4, String(x)]] }, fields: {}, shadow: false, topLevel: true, x: 300, y: 300 };
+    const at = path.join(downloads, file);
+    fs.writeFileSync(at, packSb3(json, assets));
+    fs.utimesSync(at, new Date(Date.now() - ago), new Date(Date.now() - ago));
+  };
+  const hour = 3_600_000;
+  home.keepLooked({ since: Date.now() - 50 * hour, done: [] });
+  put("Pirate (1).sb3", 22, 20 * hour);
+  put("Pirate.sb3", 11, 40 * hour);
+  put("Pirate (long ago).sb3", 5, 60 * hour);
+  const steps = (s: Shelf) => JSON.stringify(openSb3(s.get(id)!.filesAt(MAIN).get(name)!)!.json.targets[1].blocks.somethingOfMyOwn1234?.inputs.STEPS[1][1]);
+  const again = new Shelf(home);
+  again.tick();
+  assert.equal(steps(again), '"22"', "both are in, and the newest is the one on show");
+  const n = again.get(id)!.view(MAIN).changes.length;
+  assert.equal(n, 3);
+  again.close();
+  const third = new Shelf(home);
+  third.tick();
+  assert.equal(third.get(id)!.view(MAIN).changes.length, n, "and never twice");
+  third.close();
+  delete process.env.GIT4KIDS_DOWNLOADS;
+});
+
 test("undone in the project, but still open in Thonny: saving it there keeps it, all of it", () => {
   for (const more of ["", "print('more')\n"]) {
     const { shelf } = computer();

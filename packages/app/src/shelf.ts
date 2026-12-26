@@ -24,12 +24,14 @@ export class Shelf {
   warnings = new Set<string>();
   /** Called whenever something happened that a screen would want to know. */
   tell: (n: News) => void = () => {};
-  private opened = Date.now();
-  private fetched = new Map<string, string>();
-  private asking = new Map<string, Found & { at: string }>();
+  /** Downloads that have been dealt with, by place, and since when that has been kept. */
+  private looked: { since: number; done: Map<string, string> };
+  private asking = new Map<string, Found & { at: string; mark: string; time: number }>();
 
   constructor(home: Home) {
     this.home = home;
+    const { since, done } = home.looked();
+    this.looked = { since, done: new Map(done) };
     this.open();
   }
 
@@ -211,23 +213,39 @@ export class Shelf {
    * The file itself is left alone.
    */
   private fetchDownloads(): void {
-    for (const f of fs.readdirSync(this.home.downloadsDir)) {
-      if (!/\.sb3$/i.test(f)) continue;
-      const at = path.join(this.home.downloadsDir, f), s = fs.statSync(at);
-      const mark = `${s.size}:${s.mtimeMs}`;
-      if (this.fetched.get(at) === mark || s.mtimeMs < this.opened - 60_000 || Date.now() - s.mtimeMs < 700) continue;
+    const files = fs.readdirSync(this.home.downloadsDir).filter((f) => /\.sb3$/i.test(f)).flatMap((f) => {
+      const at = path.join(this.home.downloadsDir, f);
+      try { const s = fs.statSync(at); return [{ f, at, time: s.mtimeMs, mark: `${s.size}:${s.mtimeMs}` }]; } catch { return []; }
+    });
+    // Several saves may have come while git4kids was closed: the oldest first, as they were made.
+    for (const { f, at, time, mark } of files.sort((a, b) => a.time - b.time)) {
+      if (this.looked.done.get(at) === mark || this.asking.get(hashOf(at).slice(0, 12))?.mark === mark || time < this.looked.since || Date.now() - time < 700) continue;
       const bytes = new Uint8Array(fs.readFileSync(at));
-      if (!openSb3(bytes)) continue;
-      this.fetched.set(at, mark);
+      // Half a download is looked at again in a moment. One that never gets whole is left alone.
+      if (!openSb3(bytes)) { if (Date.now() - time > 600_000) this.dealtWith(at, mark, time); continue; }
+      this.dealtWith(at, mark, time);
       const hit = this.belongsTo(f, bytes);
       if (!hit) continue;
       if (hit.sure) { this.takeInto(hit, bytes); continue; }
       if (hit.project.grewFrom(hit.lane, new Map([[hit.name, bytes]])).exact) continue;
       const id = hashOf(at).slice(0, 12);
-      this.asking.set(id, { id, file: f, project: hit.project.info.id, name: hit.project.info.name, at });
+      this.asking.set(id, { id, file: f, project: hit.project.info.id, name: hit.project.info.name, at, mark, time });
+      // Not until somebody has answered.
+      this.looked.done.delete(at);
+      this.keepLooked();
       this.tell({ project: hit.project.info.id, what: "found", text: f });
     }
   }
+
+  private dealtWith(at: string, mark: string, time: number): void {
+    const { done } = this.looked;
+    done.delete(at);
+    done.set(at, mark);
+    // The list stays short: what is older than the oldest in it is over and done with.
+    if (done.size > 300) { const [first] = done; done.delete(first[0]); this.looked.since = Math.max(this.looked.since, Math.min(time, Number(first[1].split(":")[1]) + 1)); }
+    this.keepLooked();
+  }
+  private keepLooked(): void { try { this.home.keepLooked({ since: this.looked.since, done: [...this.looked.done] }); } catch { /* the disk is full: then it is looked at again */ } }
 
   private takeInto(hit: Hit, bytes: Uint8Array): void {
     const id = hit.project.info.id;
@@ -238,12 +256,13 @@ export class Shelf {
     this.tell({ project: id, what: "downloads", lane: hit.lane, text: hit.project.info.name });
   }
 
-  found(): Found[] { return [...this.asking.values()].filter((f) => this.projects.has(f.project)).map(({ at: _, ...f }) => f); }
+  found(): Found[] { return [...this.asking.values()].filter((f) => this.projects.has(f.project)).map(({ id, file, project, name }) => ({ id, file, project, name })); }
 
   /** What to do with a file somebody was asked about. Returns the project it went into. */
   settle(id: string, what: "here" | "own" | "leave", make: (name: string, bytes: Uint8Array) => Project): string | null {
     const f = this.asking.get(id);
     this.asking.delete(id);
+    if (f) this.dealtWith(f.at, f.mark, f.time);
     if (!f || what === "leave") return null;
     const bytes = new Uint8Array(fs.readFileSync(f.at));
     if (what === "own") return make(f.file, bytes).info.id;
