@@ -8,7 +8,7 @@ import { MAIN, utf8 } from "@git4kids/core";
 import { save } from "@git4kids/desk";
 import type { Card, Club, Entry, Hello, Overview, Room } from "@git4kids/desk/types";
 import { Home } from "../../app/src/home.ts";
-import { fetchFrom, joinHub, shareWith, syncAll } from "../../app/src/hub.ts";
+import { fetchFrom, hubNews, joinHub, shareWith, shared, syncAll } from "../../app/src/hub.ts";
 import { Shelf } from "../../app/src/shelf.ts";
 import { looksPrivate } from "../src/people.ts";
 import { serveHub } from "../src/server.ts";
@@ -127,6 +127,22 @@ test("two computers at home keep in step through the hub, also after being offli
   assert.equal((await cem.ask("POST", `sync/${id}/records`, { records })).status, 404);
   for (const bad of [["{}"], ['{"t":"change","c":{}}'], [records[0].replace(id, "0000000000000000")], [5]]) assert.equal((await ada.ask("POST", `sync/${id}/records`, { records: bad })).status, 400);
   for (const s of [a, b, c]) s.close();
+});
+
+test("a project erased on the hub stays on the kid's own computer", async () => {
+  const home = new Home(path.join(root, "Ada2", "data"), path.join(root, "Ada2", "projects"));
+  home.set({ who: "Ada", lang: "da", downloads: false });
+  await joinHub(home, at, code, "Ada", "fuglekonge");
+  const s = new Shelf(home), p = s.create("Ada", "Mit", "code", "red", new Map([["a.py", utf8("mine\n")]])), id = p.info.id;
+  await shareWith(home, p);
+  assert.deepEqual(shared(home), [id]);
+  await mette.good("POST", `p/${id}/club`, { do: "erase", name: "Mit" });
+  await syncAll(s);
+  assert.deepEqual(shared(home), []);
+  assert.deepEqual(hubNews(), []);
+  assert.equal(new TextDecoder().decode(p.filesAt(MAIN).get("a.py")), "mine\n");
+  await assert.rejects(shareWith(home, p), /erased/, "and does not come back by itself");
+  s.close();
 });
 
 test("guessing is slow, other web sites are kept out, and a new secret word closes the old one", async () => {

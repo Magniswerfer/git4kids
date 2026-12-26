@@ -233,7 +233,7 @@ export function HubPanel({ overview: o, onClose }: { overview: Overview; onClose
 // ---------------------------------------------------------------- settings
 
 export function HubSettings() {
-  const { t } = useT(), hello = useHello(), { press, busy, error } = usePress();
+  const { t, oops } = useT(), hello = useHello(), { press, busy, error } = usePress();
   const [a, setA] = useState({ url: "", code: "", name: hello.who.split(" & ")[0], word: "" });
   const field = (k: keyof typeof a) => ({ value: a[k], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setA({ ...a, [k]: e.target.value }) });
   if (hello.place === "hub") return <section><h3>{hello.who}</h3><Button disabled={busy} onClick={() => press(async () => { await post("out", {}); location.href = "/"; })}>{t("signOut")}</Button><Trouble error={error} /></section>;
@@ -241,7 +241,7 @@ export function HubSettings() {
   return (
     <section>
       <h3>{t("hub")}</h3>
-      {hello.hub ? <><p>{t("onHubAs", { name: hello.hub.name, url: new URL(hello.hub.url).host })}. {t("hubPrivate")}</p>{trouble && <p className="notice">{t(trouble === "key" ? "hubKey" : "hubOffline")}</p>}<Button disabled={busy} onClick={() => press(async () => { await post("hub", { do: "leave" }); changed("hello"); changed("hub"); })}>{t("hubLeave")}</Button></>
+      {hello.hub ? <><p>{t("onHubAs", { name: hello.hub.name, url: new URL(hello.hub.url).host })}. {t("hubPrivate")}</p>{trouble && <p className="notice">{trouble === "key" ? t("hubKey") : trouble === "offline" ? t("hubOffline") : oops(new Error(trouble))}</p>}<Button disabled={busy} onClick={() => press(async () => { await post("hub", { do: "leave" }); changed("hello"); changed("hub"); })}>{t("hubLeave")}</Button></>
         : <><p>{t("hubWhy")}</p><details><summary>{t("hubJoin")}</summary><form onSubmit={(e) => { e.preventDefault(); press(async () => { await post("hub", { do: "join", ...a }); changed("hello"); changed("hub"); }); }}>
           <Field label={t("hubAddress")} {...field("url")} required /><Field label={t("classCode")} {...field("code")} required /><Field label={t("hubName")} {...field("name")} required /><Field label={t("hubWord")} {...field("word")} type="password" required />
           <Button look="main" type="submit" disabled={busy}>{t("hubJoin")}</Button></form></details></>}

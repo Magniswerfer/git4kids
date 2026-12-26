@@ -127,9 +127,11 @@ export async function syncAll(shelf: Shelf): Promise<void> {
       if (await syncProject(shelf.home, p)) shelf.after(id);
       trouble = null;
     } catch (e) {
+      links.delete(linkOf(shelf.home, id));
+      // Erased there, or we are not in on it any more. It stays here, as an ordinary project of our own.
+      if (e instanceof Oops && (e.status === 410 || e.status === 404)) { writeWhole(sharedFile(shelf.home), JSON.stringify(shared(shelf.home).filter((x) => x !== id))); continue; }
       // No internet, or the hub is asleep. Everything is still kept here, and goes out next time.
       trouble = e instanceof Oops && e.status === 401 ? "key" : e instanceof Oops && e.status < 500 ? e.message : "offline";
-      links.delete(linkOf(shelf.home, id));
     }
   }
 }
