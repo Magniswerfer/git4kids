@@ -31,13 +31,26 @@ How it works underneath: [docs/how-it-works.md](docs/how-it-works.md).
 
 ### How often does a kid get asked something?
 
-`npm run month` plays a month for pretend teams: 20 sessions each with 25 things done in each, and counts.
+`npm run month 6` plays a month for pretend teams: 20 sessions with 25 things done in each, per kid, and counts.
 
-MONTH_TABLE
+| The team | Saves | Asked, per kid in a month | Put together by itself | Mentioned, per kid |
+| --- | ---: | ---: | ---: | ---: |
+| Scratch, 2 kids, both online | 5,999 | 0.08 | 99.98% | 1.00 |
+| Scratch, 2 kids, offline until the end | 5,999 | 0.08 | 99.98% | 1.00 |
+| Scratch, 3 kids, offline until the end | 8,999 | 0.56 | 99.89% | 1.11 |
+| Scratch, 2 kids, USB stick once a week | 5,999 | 2.17 | 99.57% | 4.00 |
+| Scratch, 2 kids, always in each other's way | 5,999 | 2.75 | 99.45% | 5.67 |
+| Python, 2 kids, both online | 5,930 | 0.00 | 100.00% | 0.00 |
+| Python, 2 kids, offline until the end | 5,901 | 0.50 | 99.90% | 0.08 |
+| Python, 3 kids, offline until the end | 8,878 | 1.00 | 99.80% | 0.33 |
+| Python, 2 kids, USB stick once a week | 5,925 | 3.58 | 99.27% | 1.50 |
+| Python, 2 kids, always in each other's way | 5,926 | 2.17 | 99.56% | 2.25 |
 
-"Asked" is places where two people wanted different things and somebody has to pick. "Mentioned" is a small difference, such as 10 steps or 15, that is only noted. The simulator also checks after each month that nothing anybody made has vanished and that every computer shows the same project.
+That is six teams of each kind. Kids who are online or meet up after each session are asked about once a month or less. A week apart with only a USB stick, or always working on the very same script, gives two to four questions a month. None of them stop anybody.
 
-**The habits of the pretend kids are guesses.** How often two kids touch the same script is set by hand (80 % of the time they keep to their own corner). Real classes have to confirm the numbers.
+"Asked" is places where two people wanted different things and somebody can pick, whenever they like. "Mentioned" is a small difference, such as 10 steps or 15, that is only noted. The simulator also checks after each month that nothing anybody made has vanished and that every computer shows the same project.
+
+**The habits of the pretend kids are guesses.** How often two kids touch the same script is set by hand (80% of the time they keep to their own corner, and half the sessions are at the very same time). Real classes have to confirm the numbers.
 
 ## Nothing gets lost
 
