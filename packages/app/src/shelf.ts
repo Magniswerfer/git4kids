@@ -5,13 +5,13 @@ import * as path from "node:path";
 import { MAIN, goodRecord, Project, formatKind, hashOf, likeness } from "@git4kids/core";
 import type { Files, Info } from "@git4kids/core";
 import { FileStore, openPile } from "@git4kids/core/node";
-import { marksOfSb3, openSb3 } from "@git4kids/core/scratch";
+import { marksOfSb3, openSb3, stampOfSb3 } from "@git4kids/core/scratch";
 import { card, safeName } from "@git4kids/desk";
 import type { Card, Found } from "@git4kids/desk/types";
 import { Folder } from "./folder.ts";
 import type { Home } from "./home.ts";
 
-export interface News { project: string; what: "changed" | "folder" | "downloads" | "found" | "new"; lane?: string; text?: string }
+export interface News { project: string; what: "changed" | "folder" | "downloads" | "found" | "new" | "less"; lane?: string; text?: string; change?: string }
 
 type Hit = { project: Project; lane: string; name: string; sure: boolean };
 
@@ -75,7 +75,7 @@ export class Shelf {
     fs.mkdirSync(this.home.piles, { recursive: true });
     const p = Project.create(this.store(id), this.home.device, who, { id, name, kind, color, chapters }, files);
     this.projects.set(id, p);
-    if (dir) this.folders.set(id, new Map([[MAIN, new Folder(p, MAIN, { dir, bases: [], at: null, files: {} })]]));
+    if (dir) this.folders.set(id, new Map([[MAIN, new Folder(p, MAIN, { dir, at: null, shape: null, had: {}, files: {} })]]));
     this.openFolders();
     this.keepNotes();
     this.tell({ project: id, what: "new" });
@@ -136,7 +136,7 @@ export class Shelf {
           const plain = safeName(lane.id === MAIN ? p.info.name : `${p.info.name} - ${lane.name}`).replace(/\//g, "-");
           let dir = path.join(this.home.projects, plain);
           for (let n = 2; taken.has(dir.toLowerCase()) || fs.existsSync(dir); n++) dir = path.join(this.home.projects, `${plain} ${n}`);
-          note = { dir, bases: [], at: null, files: {} };
+          note = { dir, at: null, shape: null, had: {}, files: {} };
           fresh = true;
         }
         taken.add(note.dir.toLowerCase());
@@ -178,6 +178,7 @@ export class Shelf {
         if (lane !== MAIN && l && l.is !== "open") p.reopen(this.home.settings.who || "?", lane);
         this.outAgain(id);
         this.tell({ project: id, what: "folder", lane });
+        for (const u of r.unsure) this.tell({ project: id, what: "less", lane, text: u.file, change: u.change });
       }
       // A folder that was theirs before it was a project is never taken away.
       const ours = path.dirname(path.resolve(f.dir)) === path.resolve(this.home.projects);
@@ -226,7 +227,7 @@ export class Shelf {
       this.dealtWith(at, mark, time);
       const hit = this.belongsTo(f, bytes);
       if (!hit) continue;
-      if (hit.sure) { this.takeInto(hit, bytes); continue; }
+      if (hit.sure) { this.takeInto(hit, bytes, time); continue; }
       if (hit.project.grewFrom(hit.lane, new Map([[hit.name, bytes]])).exact) continue;
       const id = hashOf(at).slice(0, 12);
       this.asking.set(id, { id, file: f, project: hit.project.info.id, name: hit.project.info.name, at, mark, time });
@@ -247,10 +248,10 @@ export class Shelf {
   }
   private keepLooked(): void { try { this.home.keepLooked({ since: this.looked.since, done: [...this.looked.done] }); } catch { /* the disk is full: then it is looked at again */ } }
 
-  private takeInto(hit: Hit, bytes: Uint8Array): void {
+  private takeInto(hit: Hit, bytes: Uint8Array, saved?: number): void {
     const id = hit.project.info.id;
     this.takeIn(id, true);
-    if (hit.project.save(hit.lane, new Map([[hit.name, bytes]]), { who: this.home.settings.who || "?" }).is !== "saved") return;
+    if (hit.project.save(hit.lane, new Map([[hit.name, bytes]]), { who: this.home.settings.who || "?", ...(saved ? { live: true, when: Math.min(saved, Date.now()) } : {}) }).is !== "saved") return;
     this.outAgain(id);
     this.after(id);
     this.tell({ project: id, what: "downloads", lane: hit.lane, text: hit.project.info.name });
@@ -277,6 +278,8 @@ export class Shelf {
    * nothing has been made in it yet, the file has to have its name.
    */
   belongsTo(file: string, bytes: Uint8Array, only?: string): Hit | null {
+    const stamp = stampOfSb3(bytes) ?? 0, from = [...this.projects.values()].find((p) => p.gaveOut(stamp));
+    if (from) only = from.info.id;
     let best: Hit | null = null, most = only ? 0 : 0.5;
     for (const p of this.projects.values()) for (const l of p.lanes.values()) {
       if (l.is !== "open" || (only && p.info.id !== only)) continue;
@@ -288,7 +291,7 @@ export class Shelf {
     }
     if (best) {
       const own = best.project.ownMarks(), here = marksOfSb3(bytes), bare = (s: string) => s.replace(/\.sb3$/i, "").replace(/\s*\(\d+\)$/, "").trim().toLowerCase();
-      best.sure = own.size ? [...here].some((x) => own.has(x)) : [best.name, best.project.info.name].some((n) => bare(n) === bare(file));
+      best.sure = !!from || (own.size ? [...here].some((x) => own.has(x)) : [best.name, best.project.info.name].some((n) => bare(n) === bare(file)));
     }
     return best;
   }

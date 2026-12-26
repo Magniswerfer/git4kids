@@ -243,7 +243,7 @@ export async function serveHub(o: HubOptions): Promise<HubRunning> {
         if (parts[2] === "club") return json(method === "GET" ? club(p, parts[1]) : clubAct(p, parts[1], readJson<ClubAct>(body)));
         if (method === "GET" && parts.length === 2) return json({ ...overview(project, q.get("lane") ?? MAIN, p.name), look: !member });
         const before = project.store.records().length;
-        const r = answer(project, p.name, { method, path: parts.slice(2), query: q, body }, { write: member }, p.lang);
+        const r = answer(project, p.name, { method, path: parts.slice(2), query: q, body }, { write: member, many: true }, p.lang);
         if (!r) break;
         if (method !== "GET" && project.store.records().length !== before) { came(parts[1], p, project.store.records().slice(before)); tell(parts[1]); }
         return r;

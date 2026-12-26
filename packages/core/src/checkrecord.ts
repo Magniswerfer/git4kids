@@ -35,7 +35,7 @@ export function goodRecord(line: string): boolean {
     if (!isInt(c.at) || typeof c.when !== "number" || !Number.isFinite(c.when) || !isStr(c.who, 100) || !isSeen(c.seen)) return false;
     // Nobody can have seen their own future.
     if (((c.seen as Record<string, number>)[c.stream] ?? 0) >= c.n) return false;
-    return Array.isArray(c.ops) && c.ops.every(isOp) && (c.prev === undefined || isStr(c.prev, 20)) && (c.did === undefined || isObj(c.did));
+    return Array.isArray(c.ops) && c.ops.every(isOp) && (c.prev === undefined || isStr(c.prev, 20)) && (c.did === undefined || isObj(c.did)) && (c.stamp === undefined || isInt(c.stamp));
   }
   if (!isInt(r.at) || !isStr(r.by, 200)) return false;
   if (r.t === "lane") return isObj(r.lane) && isStr(r.lane.id, 60) && /^[\w-]+$/.test(r.lane.id) && isStr(r.lane.name, 200) && isStr(r.lane.who, 100) && isStr(r.lane.is, 10) && (r.lane.on === undefined || (isStr(r.lane.on, 60) && r.lane.on !== r.lane.id));

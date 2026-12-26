@@ -6,19 +6,43 @@
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { hashOf, sameSeen } from "@git4kids/core";
+import { hashOf, momentAfter, sameSeen } from "@git4kids/core";
 import type { Files, Project, SaveResult, Seen } from "@git4kids/core";
 import { safeName } from "@git4kids/desk";
-import { openSb3 } from "@git4kids/core/scratch";
-import type { FolderNote } from "./home.ts";
+import { openSb3, scratchFormat } from "@git4kids/core/scratch";
+import type { FileNote, FolderNote } from "./home.ts";
 
 const SKIP_DIRS = new Set(["node_modules", "__pycache__", "venv", "env", "build", "dist", "target"]);
 const SKIP_FILES = /^(\.|~\$|thumbs\.db$|desktop\.ini$)|\.(pyc|tmp|part|crdownload|swp|bak)$|~$/i;
 const MARK = ".g4k-";
-const MOST_BASES = 400;
+const MOST_BASES = 100;
 const MOST_FILES = 3000, BIGGEST = 200_000_000;
 
-interface Found { size: number; mtime: number }
+interface Found { size: number; mtime: number; atime: number; ino: number }
+
+/** What came of looking in the folder. */
+export interface Pulled {
+  is: "saved" | "same";
+  /** Files where something new is gone, and it is likely but not certain that somebody deleted it; and the change that did it. */
+  unsure: { file: string; change: string }[];
+}
+
+const joined = (a: Seen, b: Seen): Seen => { const out = { ...a }; for (const k in b) out[k] = Math.max(out[k] ?? 0, b[k]); return out; };
+
+/** Whether this disk notes when a file was last read. Some do not, and Windows only does it now and then. */
+const tells = new Map<string, boolean>();
+function canTell(dir: string): boolean {
+  let yes = tells.get(dir);
+  if (yes === undefined) {
+    yes = false;
+    if (process.platform !== "win32") {
+      const at = path.join(dir, `${MARK}new-${randomBytes(4).toString("hex")}`), old = new Date(Date.now() - 60_000);
+      try { fs.writeFileSync(at, "?"); fs.utimesSync(at, old, old); fs.readFileSync(at); yes = fs.statSync(at).atimeMs > old.getTime() + 1000; } catch { /* then not */ } finally { fs.rmSync(at, { force: true }); }
+    }
+    tells.set(dir, yes);
+  }
+  return yes;
+}
 
 export class Folder {
   readonly dir: string;
@@ -27,6 +51,8 @@ export class Folder {
   note: FolderNote;
   /** Something the person should know, such as a file that cannot be read yet. */
   trouble: string | null = null;
+  /** What is read sooner than this after we put it there is read by a program that watches the file, not by a person. */
+  static soon = 3000;
   private last = new Map<string, Found>();
   private missingSince = 0;
 
@@ -72,7 +98,7 @@ export class Folder {
         if (!d.isFile()) continue;
         const s = fs.statSync(path.join(dir, d.name));
         if (s.size > BIGGEST) { this.trouble = `big:${name}`; continue; }
-        out.set(name, { size: s.size, mtime: s.mtimeMs });
+        out.set(name, { size: s.size, mtime: s.mtimeMs, atime: s.atimeMs, ino: s.ino });
         if (out.size > MOST_FILES) too = true;
       }
     };
@@ -81,14 +107,25 @@ export class Folder {
     return out;
   }
 
+  /** Has a program read what we put there? */
+  private noteOpened(k: FileNote, f: Found): void {
+    // Another file in its place, and git4kids was not there to see what happened before that.
+    if (k.ino !== f.ino && !this.last.size && !k.opened) delete k.atime;
+    if (k.atime === undefined || k.ino !== f.ino || f.atime <= k.atime) return;
+    // Read again after it was saved: then there is no telling whether it had been read before.
+    if (f.mtime !== k.mtime && f.atime >= f.mtime) { if (!k.opened) delete k.atime; return; }
+    if (k.opened !== "later") k.opened = f.atime - k.atime > Folder.soon ? "later" : "atOnce";
+  }
+
   /** Takes in what has been saved in the folder. Returns null when there was nothing, or it is not finished yet. */
-  pull(who: string, now = Date.now()): SaveResult | null {
+  pull(who: string, now = Date.now()): Pulled | null {
     this.trouble = null;
     const found = this.look();
     if (!found) return null;
     const known = this.note.files, names = Object.keys(known);
     // A folder that is suddenly empty has been moved or unplugged. It has not been "deleted by the kid".
     if (!found.size && names.length) { this.note.files = {}; this.note.at = null; return null; }
+    for (const [name, f] of found) if (known[name]) this.noteOpened(known[name], f);
 
     const before = this.last;
     this.last = found;
@@ -109,32 +146,62 @@ export class Folder {
     } else this.missingSince = 0;
     if (!changed.length && !gone.length) return null;
 
-    const files: Files = new Map();
-    const next: FolderNote["files"] = {};
-    let different = gone.length > 0;
+    const next: FolderNote["files"] = {}, fresh = new Map<string, Uint8Array>();
     for (const [name, f] of found) {
+      const k = known[name];
+      if (!changed.includes(name)) { next[name] = k; continue; }
       let b: Uint8Array;
       try { b = new Uint8Array(fs.readFileSync(path.join(this.dir, name))); } catch { return null; }
       const hash = hashOf(b);
-      if (known[name]?.hash !== hash) {
-        // Half a Scratch file is not a new version of the project.
-        if (/\.sb3$/i.test(name) && !openSb3(b)) { this.trouble = `unreadable:${name}`; return null; }
-        different = true;
-      }
-      files.set(name, b);
+      if (k?.hash === hash) { next[name] = { ...k, size: f.size, mtime: f.mtime }; continue; }
+      // Half a Scratch file is not a new version of the project.
+      if (/\.sb3$/i.test(name) && !openSb3(b)) { this.trouble = `unreadable:${name}`; return null; }
+      fresh.set(name, b);
       next[name] = { hash, size: f.size, mtime: f.mtime };
     }
-    if (!different) { this.note.files = next; return null; }
-    const bases = this.note.bases.length ? this.note.bases : undefined;
-    // A file that has never been put in this folder cannot have been removed from it.
-    for (const [name, b] of this.project.filesAt(this.lane, bases?.at(-1))) if (!files.has(name) && !known[safeName(name)]) files.set(name, b);
-    const r = this.project.save(this.lane, files, { who, base: bases, whole: true, fresh: changed.filter((n) => known[n]?.hash !== next[n].hash) });
     this.missingSince = 0;
+    if (!fresh.size && !gone.length) { this.note.files = next; return null; }
+    const r = this.takeIn(who, fresh, gone);
     this.note.files = next;
-    // Whoever saved this had exactly this in front of them.
-    this.note.bases = [r.moment];
-    this.note.at = r.moment;
     return r;
+  }
+
+  private takeIn(who: string, fresh: Map<string, Uint8Array>, gone: string[]): Pulled | null {
+    const { project: p, lane, note } = this;
+    const out: Pulled = { is: "same", unsure: [] };
+    let exact = true;
+    // The folder may be behind in one file and up to date in another, so each file is looked at by itself.
+    // Those that came and went say something about the whole folder; all others are left as they were.
+    const now = p.view(lane).seen, shape = note.shape ?? now, then = p.filesAt(lane, shape), here = p.filesAt(lane);
+    const isNew = [...fresh.keys()].filter((n) => !note.had[n]?.length && !then.has(n) && !here.has(n));
+    // Files that were saved together from the same version are one piece of work, to be undone with one press.
+    const unsure = new Set<string>();
+    const work = new Map<string, { base?: Seen; names: string[]; whole?: boolean }>();
+    const keyOf = (m?: Seen): string => (m ? Object.keys(m).sort().map((k) => `${k}#${m[k]}`).join() : "?");
+    if (isNew.length || gone.length) work.set(keyOf(shape), { base: shape, names: isNew, whole: true });
+    for (const [name, bytes] of fresh) {
+      if (isNew.includes(name)) continue;
+      const had = note.had[name], known = note.files[name];
+      const from = had?.length ? p.baseOf(lane, name, bytes, had, known?.opened ?? (known?.atime !== undefined && canTell(this.dir) ? "no" : undefined)) : undefined;
+      if (from?.unsure) unsure.add(name);
+      const key = from ? keyOf(from.base) : `?${name}`, group = work.get(key);
+      if (group) group.names.push(name);
+      else work.set(key, { base: from?.base, names: [name] });
+    }
+    let last = shape;
+    for (const { base, names, whole } of work.values()) {
+      const files: Files = new Map(whole ? [...then].filter(([n]) => !gone.includes(safeName(n))) : []);
+      for (const n of names) files.set(n, fresh.get(n)!);
+      // A base may be from before a file was taken away: then all of it comes back.
+      const r = p.save(lane, files, { who, base, whole, fresh: names });
+      if (r.is === "saved" ? r.woven : !sameSeen(r.moment, p.view(lane).seen)) exact = false;
+      if (r.is === "saved") { out.is = "saved"; last = joined(last, momentAfter(r.change)); for (const n of names) if (unsure.has(n)) out.unsure.push({ file: n, change: r.change.id }); }
+      for (const n of names) note.had[n] = [r.moment];
+    }
+    note.shape = last;
+    // Only when nothing had to be put together does the folder show exactly what the project is now.
+    note.at = exact ? p.view(lane).seen : null;
+    return out;
   }
 
   /** Makes the folder show the project as it is now. Returns the names of files it wrote. */
@@ -142,38 +209,49 @@ export class Folder {
     const want = this.project.view(this.lane).seen;
     if (this.note.at && sameSeen(this.note.at, want)) return [];
     const files = this.project.filesAt(this.lane);
+    let stamped: Files | null = null;
     const wrote: string[] = [];
     let all = true;
     fs.mkdirSync(this.dir, { recursive: true });
     const used = new Set<string>();
     for (const [name, b] of files) {
-      const safe = safeName(name);
+      const safe = safeName(name), known = this.note.files[safe], plain = hashOf(b);
       used.add(safe);
-      const hash = hashOf(b);
-      if (this.note.files[safe]?.hash === hash && fs.existsSync(path.join(this.dir, safe))) continue;
-      if (this.swapIn(safe, b, hash)) wrote.push(safe);
+      if (known && (known.hash === plain || known.plain === plain) && fs.existsSync(path.join(this.dir, safe))) continue;
+      if (known && !known.plain && this.saysThat(safe, known, b)) { known.plain = plain; continue; }
+      const mine = /\.sb3$/i.test(name) ? (stamped ??= this.project.handOut(this.lane)).get(name)! : b;
+      if (this.swapIn(safe, mine, hashOf(mine), plain)) { wrote.push(safe); this.remember(safe, want); }
       else all = false;
     }
     for (const name of Object.keys(this.note.files)) if (!used.has(name) && !this.swapOut(name)) all = false;
-    if (all) this.note.at = want;
-    if (all || wrote.length) { this.remember(want); this.project.willAsk(this.lane); }
+    if (all) { this.note.at = want; this.note.shape = want; }
+    if (all || wrote.length) this.project.willAsk(this.lane);
     return wrote;
   }
 
-  private remember(m: Seen): void {
-    const all = this.note.bases;
-    if (all.some((b) => sameSeen(b, m))) return;
+  /** Scratch writes the same game in its own way. Then there is no reason to disturb it. */
+  private saysThat(name: string, known: FileNote, b: Uint8Array): boolean {
+    if (!/\.sb3$/i.test(name)) return false;
+    try {
+      const there = new Uint8Array(fs.readFileSync(path.join(this.dir, name)));
+      return hashOf(there) === known.hash && scratchFormat.equal!(there, b);
+    } catch { return false; }
+  }
+
+  private remember(name: string, m: Seen): void {
+    const all = (this.note.had[name] ??= []);
+    if (all.length && sameSeen(all.at(-1)!, m)) return;
     all.push(m);
     // A program may have opened the file at any of these. When there are very many, every other of the oldest
     // will do. The first one is the last thing a program is known to have had open; never drop that.
-    if (all.length > MOST_BASES) this.note.bases = all.filter((_, i) => i === 0 || i > MOST_BASES / 2 || i % 2 === 0);
+    if (all.length > MOST_BASES) this.note.had[name] = all.filter((_, i) => i === 0 || i > MOST_BASES / 2 || i % 2 === 0);
   }
 
   private aside(at: string): string {
     return path.join(path.dirname(at), `${MARK}old-${randomBytes(4).toString("hex")}-${path.basename(at)}`);
   }
 
-  private swapIn(name: string, data: Uint8Array, hash: string): boolean {
+  private swapIn(name: string, data: Uint8Array, hash: string, plain: string): boolean {
     const at = path.join(this.dir, name);
     fs.mkdirSync(path.dirname(at), { recursive: true });
     const tmp = path.join(path.dirname(at), `${MARK}new-${randomBytes(4).toString("hex")}`);
@@ -193,8 +271,8 @@ export class Folder {
         fs.renameSync(tmp, at);
       }
       const s = fs.statSync(at);
-      this.note.files[name] = { hash, size: s.size, mtime: s.mtimeMs };
-      this.last.set(name, { size: s.size, mtime: s.mtimeMs });
+      this.note.files[name] = { hash, size: s.size, mtime: s.mtimeMs, atime: s.atimeMs, ino: s.ino, plain };
+      this.last.set(name, { size: s.size, mtime: s.mtimeMs, atime: s.atimeMs, ino: s.ino });
       if (old) fs.rmSync(old, { force: true });
       old = null;
       return true;

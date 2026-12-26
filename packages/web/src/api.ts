@@ -72,7 +72,7 @@ export function useData<T>(at: string | null): { data: T | undefined; error: Err
 
 // ------------------------------------------------------------------- news
 
-export interface News { project: string; what: string; lane?: string; text?: string }
+export interface News { project: string; what: string; lane?: string; text?: string; change?: string }
 const listeners = new Set<(n: News) => void>();
 export function useNews(fn: (n: News) => void): void {
   const now = useRef(fn);

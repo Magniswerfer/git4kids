@@ -63,6 +63,8 @@ export interface Change {
   ops: Op[];
   /** Made by saving files, so whoever made it had everything on show in front of them. */
   file?: true;
+  /** The number that was in the Scratch file: it tells which version was open. 0 when it had none. */
+  stamp?: number;
   /** What the person pressed, when it was not simply making something. Only used for telling the story. */
   did?: Did;
 }

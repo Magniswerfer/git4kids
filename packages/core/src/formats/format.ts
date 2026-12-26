@@ -27,7 +27,8 @@ export interface Format {
   kind: string;
   /** Returns null when this is not a file of this kind after all. */
   read(name: string, bytes: Uint8Array, to: ReadTo): Thing | null;
-  write(file: Thing, things: Things, blob: (hash: string) => Uint8Array): Uint8Array;
+  /** `stamp` is a number the file may carry along, unseen, so that it can be told later which version it was. */
+  write(file: Thing, things: Things, blob: (hash: string) => Uint8Array, stamp?: number): Uint8Array;
   tidy?(file: Thing, shown: Shown): void;
   /** Do two files say the same thing? Left out when only identical bytes will do. */
   equal?(a: Uint8Array, b: Uint8Array): boolean;

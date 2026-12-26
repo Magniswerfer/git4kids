@@ -169,6 +169,7 @@ export const W = {
   scratchHub: ["Get the file, open it in Scratch, and put it back in here when you have saved.", "Hent filen, åbn den i Scratch, og læg den ind her igen når du har gemt."],
   wovenScratch: ["{who} has added something too. Open the file again in Scratch before you go on.", "{who} har også lavet noget. Åbn filen igen i Scratch før du går videre."],
   gotDownload: ["Got “{name}” from Downloads", "Hentede “{name}” fra Overførsler"],
+  savedWithout: ["{file} was saved without what was new in it.", "{file} blev gemt uden det nye der var i den."],
   foundOne: ["{file} in Downloads looks like “{name}”. Which one is it?", "{file} i Overførsler ligner “{name}”. Hvad er det?"],
   foundHere: ["It is “{name}”", "Det er “{name}”"],
   foundOwn: ["It is another project", "Det er et andet projekt"],

@@ -1,6 +1,6 @@
 // The questions a screen can ask about one project, and the answers.
-import type { Files, Project, Seen } from "@git4kids/core";
-import { MAIN, findIn, formatKind, likeness, makersOf } from "@git4kids/core";
+import type { Project, Seen } from "@git4kids/core";
+import { MAIN, findIn, formatKind, likeness, makersOf, sameSeen } from "@git4kids/core";
 import { packPile } from "@git4kids/core/node";
 import { toGit, zipped } from "@git4kids/core/togit";
 import { Oops, act, choices, filesOf, overview, parts, safeName, save, story } from "./desk.ts";
@@ -51,7 +51,8 @@ export function whichFile(p: Project, lane: string, name: string, data: Uint8Arr
 }
 
 /** Answers, or null when the question is not about the project itself. */
-export function answer(p: Project, who: string, ask: Ask, can: { write: boolean }, lang: Lang = "en"): Reply | null {
+export function answer(p: Project, who: string, ask: Ask, can: { write: boolean; many?: boolean }, lang: Lang = "en"): Reply | null {
+  // `many`: people come here from computers of their own, each with their own files.
   const { method, path, query: q } = ask;
   const lane = q.get("lane") ?? MAIN;
   if (!p.lanes.has(lane)) throw new Oops("That idea is not here", 404);
@@ -63,14 +64,14 @@ export function answer(p: Project, who: string, ask: Ask, can: { write: boolean 
     case "GET files": return json(filesOf(p.shownAt(lane, readSeen(q.get("at")) ?? p.view(lane).seen)));
     case "GET story": return json(story(p, lane));
     case "GET file": {
-      const name = need("name"), b = p.filesAt(lane, readSeen(q.get("at"))).get(name);
+      const name = need("name"), at = readSeen(q.get("at")), b = (!at || sameSeen(at, p.view(lane).seen) ? p.handOut(lane) : p.filesAt(lane, at)).get(name);
       if (!b) throw new Oops("That file is not there", 404);
       return bytes(b, typeOf(name), q.has("download") ? { name } : {});
     }
     case "PUT file": return json(save(p, lane, new Map([[safeName(need("name")), ask.body]]), who, readSeen(q.get("base")), Date.now(), q.has("again")));
     case "PUT drop": {
       const name = whichFile(p, lane, safeName(need("name")), ask.body);
-      return json({ ...save(p, lane, new Map([[name, ask.body]]), who, undefined), name });
+      return json({ ...save(p, lane, new Map([[name, ask.body]]), who, undefined, Date.now(), false, can.many), name });
     }
     case "POST act": return json(act(p, who, readJson<Act>(ask.body)));
     case "GET compare": return json(parts(p, lane, need("from") === "project" ? p.view(p.lane(lane).on ?? MAIN).seen : readSeen(need("from"))!, readSeen(q.get("to")) ?? p.view(lane).seen, q.get("locale") ?? lang));
@@ -90,7 +91,7 @@ export function answer(p: Project, who: string, ask: Ask, can: { write: boolean 
 
 function exported(p: Project, lane: string, as: string, lang: Lang): Reply {
   const name = plainName(p.info.name);
-  if (as === "zip") return bytes(zipped(p.filesAt(lane) as Files, name), "application/zip", { name: `${name}.zip` });
+  if (as === "zip") return bytes(zipped(p.handOut(lane), name), "application/zip", { name: `${name}.zip` });
   if (as === "pile") return bytes(packPile(p.store.records(), p.store.blobs().map((h) => p.store.blob(h)!)), "application/octet-stream", { name: `${name}.g4k` });
   if (as === "git") {
     const files = toGit(p, { step: (s) => upper(sayFacts(s.facts, lang)), joined: (n) => (lang === "da" ? `Beholdt idéen ${n}` : `Kept the idea ${n}`), along: lang === "da" ? "Tog det nyeste fra projektet med" : "Brought along what is new in the project" });

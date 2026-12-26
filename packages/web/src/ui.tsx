@@ -78,7 +78,9 @@ export function tell(text: string, act?: Toast["act"], bad = false): void {
   const id = nextId++;
   // An Undo is about the last thing that happened, so there is never more than one.
   set([...toasts.filter((x) => x.text !== text && !(act && x.act)).slice(-2), { id, text, act, bad }]);
-  setTimeout(() => set(toasts.filter((x) => x.id !== id)), act || bad ? 12_000 : 4500);
+  const later = () => setTimeout(() => set(toasts.filter((x) => x.id !== id)), act || bad ? 12_000 : 4500);
+  // Somebody who is busy in Scratch or Thonny gets to see it when they come back here.
+  if (document.hasFocus()) later(); else window.addEventListener("focus", later, { once: true });
 }
 /** Nothing behind an open window can be pressed, so the messages are shown inside it. */
 export function Toasts() {

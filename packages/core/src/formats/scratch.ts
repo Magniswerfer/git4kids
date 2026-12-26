@@ -48,6 +48,30 @@ export function marksOfSb3(bytes: Uint8Array): Set<string> {
   return out;
 }
 
+// Scratch tells nobody which version of a file it has open. So every file that is handed out carries a
+// number of its own, tucked in behind the decimals of the stage's video setting: 50 becomes 50.00001234.
+// Scratch keeps that setting as it is, shows it to nobody, and only uses it to dim the camera picture.
+const STEP = 1e-13;
+const neat = (v: number): number => Math.round(v * 1000) / 1000;
+const stamped = (v: Json, stamp: number): Json => (typeof v === "number" && v >= 0 && v <= 100 && neat(v) === v ? v + stamp * STEP : v);
+function unstamp(v: Json): { value: Json; stamp: number } {
+  if (typeof v !== "number" || v < 0 || v > 101) return { value: v, stamp: 0 };
+  const value = neat(v), stamp = Math.round((v - value) / STEP);
+  return stamp > 0 && stamp < 2 ** 30 && Math.abs(value + stamp * STEP - v) < STEP / 3 ? { value, stamp } : { value: v, stamp: 0 };
+}
+
+/** The number a Scratch file carries: 0 when there is none, null when that says nothing. */
+export function stampOfSb3(bytes: Uint8Array): number | null {
+  try {
+    const json = JSON.parse(text(unzipSync(bytes, { filter: (f) => f.name === "project.json" && f.originalSize < MAX_UNZIPPED })["project.json"])) as J;
+    const { stamp } = unstamp(json.targets.find((t: J) => t.isStage).videoTransparency);
+    // A game with the camera on may have changed the setting while it ran.
+    return stamp || ((json.extensions ?? []).includes("videoSensing") ? null : 0);
+  } catch {
+    return null;
+  }
+}
+
 export function openSb3(bytes: Uint8Array): { json: J; files: Record<string, Uint8Array> } | null {
   try {
     let total = 0;
@@ -96,8 +120,9 @@ export const scratchFormat: Format = {
     return file;
   },
 
-  write(file, things, blob) {
+  write(file, things, blob, stamp) {
     const { json, assets } = toProjectJson(file, things);
+    if (stamp) for (const t of json.targets) if (t.isStage && t.videoTransparency !== undefined) t.videoTransparency = stamped(t.videoTransparency, stamp);
     const zip: Record<string, Uint8Array> = { "project.json": utf8(JSON.stringify(json)) };
     for (const [n, hash] of assets) if (!zip[n]) zip[n] = blob(hash);
     return zipSync(zip, { level: 6, mtime: new Date(1980, 0, 2) });
@@ -132,7 +157,7 @@ export const scratchFormat: Format = {
     for (const tid of kids(file, "targets")) {
       const target = at(out, tid);
       const walk = (t: Thing, prev: string) => {
-        const props = Object.keys(t.props).filter((k) => k[0] !== "~" && t.props[k] !== null).sort().map((k) => `${k}=${JSON.stringify(t.props[k]).replace(/"ref":"[^"/]*\//, '"ref":"')}`).join();
+        const props = Object.keys(t.props).filter((k) => k[0] !== "~" && t.props[k] !== null).sort().map((k) => `${k}=${JSON.stringify(t.props[k]).replace(/"ref":"((?:[^"\\]|\\.)*)"/g, (_, r) => { const id = JSON.parse(`"${r}"`) as string, to = out.get(id); return `"ref":${JSON.stringify(to ? label(to) : tail(id))}`; })}`).join();
         if (t.kind !== "script") addMark(m, hashOf(`${target.props.name}|${label(t)}|${prev}|${props}`).slice(0, 16));
         for (const s in t.kids) { let p = `${label(t)}/${s}`; for (const k of t.kids[s]) { const x = at(out, k); walk(x, t.kind === "script" || t.kids[s].length > 1 ? p : ""); p = label(x); } }
       };
@@ -198,7 +223,7 @@ class TargetReader {
     const { t, id } = this;
     const me: Thing = { id, kind: t.isStage ? "stage" : "sprite", props: { name: t.name }, kids: {} };
     this.to.out.set(id, me);
-    for (const k in t) if (!TARGET_KEYS.has(k)) me.props[`~p:${k}`] = t[k];
+    for (const k in t) if (!TARGET_KEYS.has(k)) me.props[`~p:${k}`] = k === "videoTransparency" ? unstamp(t[k]).value : t[k];
     const list = (slot: string, now: string[], ordered = false) => { if (now.length) me.kids[slot] = ordered ? now : keepOrder(kids(this.was, slot), now); };
     this.costumeIds = this.media("c", t.costumes ?? [], "costumes");
     list("costumes", this.costumeIds, true);

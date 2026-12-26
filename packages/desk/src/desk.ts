@@ -150,9 +150,9 @@ function neighbour(shown: Shown, id: string, on: string[]): number {
 
 /** `again`: an editor hands something over without knowing whether an earlier save of it got here.
  *  Then it may have grown from any of that person's own saves since, and the closest one is used. */
-export function save(p: Project, lane: string, files: Files, who: string, base: Seen | undefined, when?: number, again = false): SaveReply {
+export function save(p: Project, lane: string, files: Files, who: string, base: Seen | undefined, when?: number, again = false, mine = false): SaveReply {
   const since = base && again ? p.view(lane).changes.filter((c) => c.who === who && c.file && laneOf(c.stream) === lane && (base[c.stream] ?? 0) < c.n).slice(-60).map(momentAfter) : [];
-  const r = p.save(lane, files, { who, base: since.length ? [base!, ...since] : base, when });
+  const r = p.save(lane, files, { who, base: since.length ? [base!, ...since] : base, when, mine });
   wake(p, lane, who);
   return { is: r.is, moment: r.moment, woven: r.is === "saved" ? r.woven : base !== undefined && momentKey(base) !== momentKey(p.view(lane).seen) };
 }

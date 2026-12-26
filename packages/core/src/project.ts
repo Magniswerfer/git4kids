@@ -1,8 +1,9 @@
 // A project: a pile of changes, some lanes for looking at it, and a logbook.
-import { hashOf } from "./bytes.ts";
+import { hashOf, sameBytes } from "./bytes.ts";
 import { diffThings, parentsOf } from "./difftree.ts";
 import { formatFor, formatOf, formatsFor } from "./formats/index.ts";
 import type { Shown, Things } from "./formats/format.ts";
+import { stampOfSb3 } from "./formats/scratch.ts";
 import { findRename, isCode } from "./formats/text.ts";
 import { lookRaw, same } from "./look.ts";
 import type { OpenChoice } from "./look.ts";
@@ -10,6 +11,7 @@ import { Order, State, inOrder, laneOf, saw } from "./state.ts";
 import type { Store } from "./store.ts";
 import type { Change, Did, Json, Lane, Op, Seen, Thing } from "./types.ts";
 import { ROOT } from "./types.ts";
+import { alike } from "./weave.ts";
 
 export type Files = Map<string, Uint8Array>;
 
@@ -113,10 +115,17 @@ export interface SaveOptions {
   base?: Seen | Seen[];
   /** True when `files` is the whole project, so files that are missing were deleted. */
   whole?: boolean;
+  /** Saved a moment ago from a window that is most likely still open, and not an old copy that somebody has found. */
+  live?: boolean;
+  /** Many people hand in files here, so only what this person has handed in tells something about their window. */
+  mine?: boolean;
   /** The files that were really written just now, when `files` has more than those. */
   fresh?: string[];
   when?: number;
 }
+
+/** Has the file been read since it was put in the folder? At once is most likely a program that keeps an eye on it. */
+export type Opened = "no" | "atOnce" | "later";
 
 interface Cached { view: View; state: State; shown: Shown; upto: number; laneRev: number }
 
@@ -134,6 +143,8 @@ export class Project {
   private known = new Set<string>();
   private marksKnown = new Map<string, Map<string, number>>();
   private marksCount = 0;
+  private stamps = new Map<number, number>();
+  private stampsUpto = 0;
   /** The highest place in the agreed order so far. */
   top = 0;
   private cache = new Map<string, Cached>();
@@ -488,13 +499,19 @@ export class Project {
     return { view: { ...old.view, changes: old.view.changes.concat(fresh), seen }, fresh: fresh.length };
   }
 
-  filesOf(shown: Shown): Files {
+  filesOf(shown: Shown, stamp = 0): Files {
     const out: Files = new Map();
     for (const id of shown.things.get(ROOT)!.kids.files ?? []) {
       const f = shown.things.get(id)!;
-      out.set(String(f.props.name), formatOf(f.kind).write(f, shown.things, (h) => this.needBlob(h)));
+      out.set(String(f.props.name), formatOf(f.kind).write(f, shown.things, (h) => this.needBlob(h), stamp));
     }
     return out;
+  }
+
+  /** The files as they are now, for somebody to open in another program and save again. */
+  handOut(laneId: string): Files {
+    const last = this.heard.at(-1);
+    return this.filesOf(this.shown(laneId), last ? this.stampFor(last) : 0);
   }
 
   filesAt(laneId: string, moment?: Seen): Files {
@@ -543,7 +560,7 @@ export class Project {
     let base: Seen;
     if (wanted?.length === 1) base = wanted[0];
     else {
-      const found = this.grewFrom(laneId, files, wanted ?? undefined);
+      const found = wanted ? this.grewFrom(laneId, files, wanted) : this.handedIn(laneId, files, opts);
       if (found.exact && !wanted && !sameSeen(found.moment, now)) return { is: "old", moment: found.moment };
       base = found.moment;
     }
@@ -564,7 +581,8 @@ export class Project {
     const blobNow = new Map<string, Uint8Array>();
     const next = this.readFiles(shown, files, opts.whole ?? false, mint, (b) => { const h = hashOf(b); if (!blobNow.has(h) && !this.store.hasBlob(h)) { blobNow.set(h, b); blobs.push(b); } return h; });
 
-    if (!diffThings(shown.things, next).length) return this.bringAlong(laneId, files, missed, shown, opts) ?? { is: "same", moment: from.seen };
+    // Which program wrote the file is nothing anybody did.
+    if (diffThings(shown.things, next).every((op) => op.o === "set" && op.key === "~meta")) return this.bringAlong(laneId, files, missed, shown, opts) ?? { is: "same", moment: from.seen };
     // Working on top of a tidied project makes the tidying real. Open choices stay open.
     const ops = diffThings(untidied(trial, shown), next);
     // But that is not something the person did, so nobody is told that they did.
@@ -579,6 +597,8 @@ export class Project {
       if (r) ops.push({ o: "rename", file: id, ...r });
     }
     c.ops = ops;
+    const sb3 = (opts.fresh ?? [...files.keys()]).filter((n) => /\.sb3$/i.test(n));
+    if (sb3.length === 1) { const stamp = stampOfSb3(files.get(sb3[0])!); if (stamp !== null) c.stamp = stamp; }
 
     // Prove it before promising it: play it back and check it says exactly what they made.
     if (head) this.cache.delete(laneId);
@@ -735,6 +755,103 @@ export class Project {
     // The skipped ones around the best guess might be better still.
     if (best.d > 0) for (let i = best.i - 25; i <= best.i + 25; i++) look(i);
     return moments.length ? { moment: moments[best.i].seen, exact: best.d === 0 } : { moment: {}, exact: false };
+  }
+
+  /** A number for each change this computer has heard of. It means: the project as it was here just then. */
+  private stampFor(c: Change): number {
+    return (parseInt(hashOf(`${this.info.id}|${this.device}|${c.id}`).slice(0, 8), 16) & 0x3fffffff) || 1;
+  }
+
+  /** Was a Scratch file with this number handed out from this project, on this computer? */
+  gaveOut(stamp: number): boolean { return this.placeOfStamp(stamp) !== undefined; }
+
+  private placeOfStamp(stamp: number): number | undefined {
+    // After two computers had one name, nobody knows any more in which order things came.
+    if (!stamp || this.forked.size) return undefined;
+    for (; this.stampsUpto < this.heard.length; this.stampsUpto++) this.stamps.set(this.stampFor(this.heard[this.stampsUpto]), this.stampsUpto);
+    return this.stamps.get(stamp);
+  }
+
+  /** What was on show in a lane when a file with this number was handed out here. */
+  private momentOfStamp(laneId: string, stamp: number): Seen | null {
+    const i = this.placeOfStamp(stamp);
+    if (i === undefined) return null;
+    const upto: Seen = {};
+    for (const c of this.heard.slice(0, i + 1)) if ((upto[c.stream] ?? 0) < c.n) upto[c.stream] = c.n;
+    return this.view(laneId, upto).seen;
+  }
+
+  /** What has been saved here from the window that had this number, oldest first. */
+  private savedWith(laneId: string, stamp: number, who?: string): Change[] {
+    const mine = `${laneId}~${this.device}`;
+    return this.view(laneId).changes.filter((c) => c.stamp === stamp && (c.stream === mine || c.stream.startsWith(`${mine}.`)) && (who === undefined || c.who === who));
+  }
+
+  /**
+   * A file that comes from outside: dropped here, or found in Downloads. There may be many old ones
+   * lying about, so what it looks like comes first, and the number it carries helps.
+   */
+  private handedIn(laneId: string, files: Files, opts: SaveOptions): { moment: Seen; exact: boolean } {
+    const [[name, bytes]] = files.size === 1 ? files : [["", new Uint8Array()]];
+    const stamp = /\.sb3$/i.test(name) ? stampOfSb3(bytes) : null;
+    const looks = this.grewFrom(laneId, files);
+    if (stamp === null || (looks.exact && !opts.live)) return looks;
+    const start = this.momentOfStamp(laneId, stamp), saves = this.savedWith(laneId, stamp, opts.mine ? opts.who : undefined);
+    const last = saves.at(-1);
+    if (!last) return start && !looks.exact ? { moment: start, exact: false } : looks;
+    const chain = [...(start ? [start] : []), ...saves.map(momentAfter)];
+    const near = stamp ? this.grewFrom(laneId, files, chain) : looks, newest = chain.at(-1)!;
+    if (Math.abs((opts.when ?? Date.now()) - last.when) < 2 * 3_600_000) {
+      const m = formatsFor(name)[0].marks(bytes), end = this.marksAt(laneId, newest, name), was = this.marksAt(laneId, last.seen, name), then = this.marksAt(laneId, near.moment, name);
+      const has = (a: Map<string, number>, k: string): number => a.get(k) ?? 0;
+      // The same window a little later, without what was made there last: that was deleted again. Or it
+      // still has something from there. If neither is so, it is an older copy that somebody has gone on from.
+      const lacks = [...end.keys()].filter((k) => has(m, k) < has(end, k));
+      if (lacks.every((k) => has(was, k) < has(end, k)) || [...m.keys()].some((k) => has(end, k) > has(then, k))) return { moment: newest, exact: false };
+    }
+    return looks.exact ? looks : near;
+  }
+
+  /**
+   * A program has just written this file in the project's folder. Which version did it have open?
+   * `had` are the versions the file has had there since a program last saved it, that save first.
+   * `opened` says whether anybody has read the newest of them, and how soon after it was put there.
+   */
+  baseOf(laneId: string, name: string, bytes: Uint8Array, had: Seen[], opened?: Opened): { base: Seen; unsure?: true } {
+    const from = this.openedAs(laneId, name, bytes, had, opened), now = this.view(laneId).seen;
+    if (sameSeen(from.base, now) || /\.sb3$/i.test(name)) return from;
+    // When only other things have changed since, this file was as new as can be.
+    const then = this.filesAt(laneId, from.base).get(name), is = this.filesAt(laneId).get(name);
+    return then && is && sameBytes(then, is) ? { ...from, base: now } : from;
+  }
+
+  private openedAs(laneId: string, name: string, bytes: Uint8Array, had: Seen[], opened?: Opened): { base: Seen; unsure?: true } {
+    const now = had.at(-1)!;
+    if (/\.sb3$/i.test(name)) {
+      const stamp = stampOfSb3(bytes), last = stamp === null ? undefined : this.savedWith(laneId, stamp).at(-1);
+      const base = last ? momentAfter(last) : stamp ? this.momentOfStamp(laneId, stamp) : null;
+      if (base) return { base };
+    }
+    if (had.length < 2) return { base: now };
+    const old = this.grewFrom(laneId, new Map([[name, bytes]]), had).moment;
+    if (sameSeen(old, now)) return { base: now };
+    // It looks more like an earlier version than like the one that is there. Either it is an old window
+    // that has not noticed anything, or somebody has just deleted what was new. Those must not be mixed up.
+    if (opened === "no") return { base: old };
+    if (opened === "later") return { base: now };
+    const m = formatsFor(name)[0].marks(bytes), n = this.marksAt(laneId, now, name), o = this.marksAt(laneId, old, name), before = this.marksAt(laneId, had[0], name);
+    const more = (a: Map<string, number>, b: Map<string, number>, k: string): boolean => (a.get(k) ?? 0) > (b.get(k) ?? 0);
+    const lacks = [...n.keys()].filter((k) => more(n, m, k));
+    // The one who saves had all of it in their own last save, so they know about it.
+    if (lacks.every((k) => (before.get(k) ?? 0) >= n.get(k)!)) return { base: now };
+    // It still has something that is gone from the newest one: nobody types that in again by chance.
+    if ([...m.keys()].some((k) => more(o, n, k) && more(m, n, k))) return { base: old };
+    const own = [...m.keys()].filter((k) => more(m, n, k) && more(m, o, k)), isText = formatsFor(name)[0].kind === "text";
+    if (!own.length && lacks.length) return { base: now, unsure: true };
+    // It has a part of what was new, or the same with other words.
+    if ([...m.keys()].some((k) => more(m, o, k) && more(n, o, k) && (!isText || (k.trim().length > 11 && !/^\s*(import|from|#include|using|<)/.test(k))))) return { base: now, unsure: true };
+    if (isText && lacks.length && lacks.every((k) => own.some((x) => alike(k.trim(), x.trim()) > 0.55))) return { base: now };
+    return { base: old };
   }
 
   /** The project is being put in a folder just now: note what the files are made of while that is easy to see. */

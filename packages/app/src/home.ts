@@ -18,13 +18,23 @@ export interface Settings {
   away: string[];
 }
 
+export interface FileNote {
+  hash: string; size: number; mtime: number;
+  /** When we put it there: its first access time, which file it is on the disk, and its contents without the number in it. */
+  atime?: number; ino?: number; plain?: string;
+  /** Somebody has read it since. */
+  opened?: "atOnce" | "later";
+}
+
 export interface FolderNote {
   dir: string;
-  /** The moments a program may still have open: last read, and everything we wrote since. */
-  bases: Seen[];
-  /** The moment the folder is showing now. */
+  /** The moment the folder is showing now, when it is all the same as the project. */
   at: Seen | null;
-  files: Record<string, { hash: string; size: number; mtime: number }>;
+  /** The last moment that decided which files there are. */
+  shape: Seen | null;
+  /** The versions of a file that a program may still have open: the last one that was saved here, and what we have put there since. */
+  had: Record<string, Seen[]>;
+  files: Record<string, FileNote>;
 }
 
 const dataDir = (): string => {
