@@ -1,0 +1,684 @@
+// A project: a pile of changes, some lanes for looking at it, and a logbook.
+import { hashOf } from "./bytes.ts";
+import { diffThings, parentsOf } from "./difftree.ts";
+import { formatFor, formatOf, formatsFor } from "./formats/index.ts";
+import type { Shown, Things } from "./formats/format.ts";
+import { findRename, isCode } from "./formats/text.ts";
+import { lookRaw } from "./look.ts";
+import type { OpenChoice } from "./look.ts";
+import { State, inOrder } from "./state.ts";
+import type { Store } from "./store.ts";
+import type { Change, Json, Lane, Op, Seen, Thing } from "./types.ts";
+import { ROOT } from "./types.ts";
+
+export type Files = Map<string, Uint8Array>;
+
+export type PageKind = "note" | "picture" | "drawing" | "sound" | "video" | "decision" | "feedback" | "tip";
+
+/** One entry in the logbook, written by a person. The project writes the rest by itself. */
+export interface Page {
+  id: string;
+  kind: PageKind;
+  who: string;
+  /** Everyone who made it: pairs often keep one logbook together. */
+  with?: string[];
+  when: number;
+  lane: string;
+  chapter?: string;
+  /** The question that was being answered, if any. */
+  ask?: string;
+  text?: string;
+  blob?: string;
+  type?: string;
+  /** The moment in the project this is about, so you can play it again. */
+  moment?: Seen;
+  /** The try-out this decision was about, and what was decided. */
+  about?: { lane: string; chose: "kept" | "aside" };
+  star?: boolean;
+  removed?: boolean;
+}
+
+export interface Chapter { id: string; name: string }
+
+export interface Info {
+  id: string;
+  name: string;
+  /** scratch, blocks or code: only used to suggest the right buttons. */
+  kind: string;
+  color: string;
+  chapters: Chapter[];
+  from?: { project: string; who: string; name: string };
+}
+
+type Rec =
+  | { t: "change"; c: Change }
+  | { t: "lane"; at: number; by: string; lane: Lane }
+  | { t: "page"; at: number; by: string; page: Page }
+  | { t: "info"; at: number; by: string; info: Info }
+  | { t: "star"; at: number; by: string; star: Star };
+
+/** A moment with a name: "Works!", "Handed in". */
+export interface Star { id: string; name: string; lane: string; moment: Seen; when: number; who: string; removed?: boolean }
+
+export const MAIN = "main";
+export const laneOf = (stream: string): string => stream.slice(0, stream.indexOf("~"));
+
+const mergeSeen = (into: Seen, more: Seen): Seen => {
+  for (const s in more) if ((into[s] ?? 0) < more[s]) into[s] = more[s];
+  return into;
+};
+export const sameSeen = (a: Seen, b: Seen): boolean => {
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => a[k] === b[k]);
+};
+export const within = (a: Seen, b: Seen): boolean => Object.keys(a).every((k) => (b[k] ?? 0) >= a[k]);
+
+export interface View { changes: Change[]; off: Set<string>; seen: Seen }
+
+export type SaveResult =
+  /** Kept. */
+  | { is: "saved"; change: Change; woven: boolean }
+  /** Nothing new in there. */
+  | { is: "same" }
+  /** It is an older version, exactly. Nothing to keep that we do not already have. */
+  | { is: "old"; moment: Seen };
+
+export interface SaveOptions {
+  who: string;
+  /** What they had in front of them when they started. Leave out and it is worked out. */
+  base?: Seen | Seen[];
+  /** True when `files` is the whole project, so files that are missing were deleted. */
+  whole?: boolean;
+  when?: number;
+}
+
+interface Cached { view: View; state: State; shown: Shown }
+
+export class Project {
+  readonly store: Store;
+  readonly device: string;
+  info!: Info;
+  lanes = new Map<string, Lane>();
+  pages = new Map<string, Page>();
+  stars = new Map<string, Star>();
+  private streams = new Map<string, Change[]>();
+  private newest = new Map<string, { at: number; by: string }>();
+  private known = new Set<string>();
+  private top = 0;
+  private cache = new Map<string, Cached>();
+  /** Problems found while reading (a damaged record, say). Shown, never hidden. */
+  problems: string[] = [];
+
+  private constructor(store: Store, device: string) {
+    this.store = store;
+    this.device = device;
+  }
+
+  static open(store: Store, device: string): Project {
+    const p = new Project(store, device);
+    for (const line of store.records()) p.learn(line);
+    if (!p.info) throw new Error("This is not a git4kids project");
+    return p;
+  }
+
+  static create(store: Store, device: string, who: string, info: Omit<Info, "chapters"> & { chapters?: Chapter[] }, files: Files = new Map(), when = Date.now()): Project {
+    const p = new Project(store, device);
+    p.setInfo(who, { chapters: [], ...info });
+    p.setLane(who, { id: MAIN, name: MAIN, who, when, is: "open" });
+    if (files.size) p.save(MAIN, files, { who, base: {}, whole: true, when });
+    return p;
+  }
+
+  // ---------------------------------------------------------------- records
+
+  private learn(line: string): boolean {
+    const key = hashOf(line).slice(0, 24);
+    if (this.known.has(key)) return false;
+    let r: Rec;
+    try {
+      r = JSON.parse(line) as Rec;
+    } catch {
+      this.problems.push("A record could not be read and was skipped.");
+      return false;
+    }
+    this.known.add(key);
+    if (r.t === "change") {
+      let s = this.streams.get(r.c.stream);
+      if (!s) this.streams.set(r.c.stream, (s = []));
+      s[r.c.n - 1] = r.c;
+      this.top = Math.max(this.top, r.c.at);
+      return true;
+    }
+    this.top = Math.max(this.top, r.at);
+    const slot = r.t === "lane" ? `lane:${r.lane.id}` : r.t === "page" ? `page:${r.page.id}` : r.t === "star" ? `star:${r.star.id}` : "info";
+    const old = this.newest.get(slot);
+    if (old && (old.at > r.at || (old.at === r.at && old.by >= r.by))) return true;
+    this.newest.set(slot, { at: r.at, by: r.by });
+    if (r.t === "lane") this.lanes.set(r.lane.id, r.lane);
+    else if (r.t === "page") this.pages.set(r.page.id, r.page);
+    else if (r.t === "star") this.stars.set(r.star.id, r.star);
+    else this.info = r.info;
+    return true;
+  }
+
+  private keep(r: Rec, blobs: Uint8Array[] = []): void {
+    const line = JSON.stringify(r);
+    this.store.add([line], blobs); // on disk first; only then does the rest of the program hear of it
+    this.learn(line);
+  }
+
+  /** Everything we have, by short fingerprint: for working out what another copy is missing. */
+  fingerprints(): string[] {
+    return [...this.known];
+  }
+
+  recordsMissingFrom(theirs: Set<string>): string[] {
+    return this.store.records().filter((l) => !theirs.has(hashOf(l).slice(0, 24)));
+  }
+
+  /** Puts another copy's records together with ours. Cannot clash, cannot fail, order does not matter. */
+  absorb(records: string[], blobs: Uint8Array[] = []): number {
+    const fresh = records.filter((l) => !this.known.has(hashOf(l).slice(0, 24)));
+    if (!fresh.length && !blobs.length) return 0;
+    this.store.add(fresh, blobs);
+    let n = 0;
+    for (const l of fresh) if (this.learn(l)) n++;
+    return n;
+  }
+
+  // ------------------------------------------------------------------ lanes
+
+  private setLane(who: string, lane: Lane): Lane {
+    this.keep({ t: "lane", at: this.top + 1, by: `${this.device}:${who}`, lane });
+    return lane;
+  }
+
+  setInfo(who: string, info: Info): void {
+    this.keep({ t: "info", at: this.top + 1, by: `${this.device}:${who}`, info });
+  }
+
+  /** Try something without touching the real thing. It keeps up with `on` by itself. */
+  tryOut(who: string, name: string, on: string = MAIN, when = Date.now()): Lane {
+    const id = `t${hashOf(`${this.device}|${when}|${this.top}|${name}`).slice(0, 10)}`;
+    return this.setLane(who, { id, name, on, who, when, is: "open" });
+  }
+
+  renameLane(who: string, id: string, name: string): void {
+    this.setLane(who, { ...this.lane(id), name });
+  }
+
+  lane(id: string): Lane {
+    const l = this.lanes.get(id);
+    if (!l) throw new Error("That try-out is not here");
+    return l;
+  }
+
+  /** The try-out worked: put it into what it was built on. */
+  keepTryOut(who: string, id: string, when = Date.now()): Change {
+    const lane = this.lane(id);
+    const into = lane.on ?? MAIN;
+    const c = this.write(into, who, [{ o: "join", lane: id, with: this.view(id).seen }], this.view(into).seen, when);
+    this.setLane(who, { ...lane, is: "kept" });
+    return c;
+  }
+
+  /** Not this time. It moves to the shelf, where it can always be picked up again. */
+  setAside(who: string, id: string): void {
+    this.setLane(who, { ...this.lane(id), is: "aside" });
+  }
+
+  reopen(who: string, id: string): void {
+    this.setLane(who, { ...this.lane(id), is: "open" });
+  }
+
+  /** Bring one change (or a few) from anywhere into this lane, without the rest. */
+  bring(who: string, into: string, from: string, changeIds: string[], when = Date.now()): Change | null {
+    const here = this.current(into).state, there = this.shown(from).things;
+    const parents = parentsOf(there);
+    const ops: Op[] = [];
+    const have = new Set([...here.nodes.values()].filter((n) => !n.ghost).map((n) => n.id));
+    // A change to something that is not here yet needs that something to come along.
+    const need = (id: string): boolean => {
+      if (have.has(id)) return true;
+      const t = there.get(id), p = parents.get(id);
+      if (!t || !p || !need(p.in)) return false;
+      const list = there.get(p.in)!.kids[p.slot], i = list.indexOf(id);
+      ops.push({ o: "add", id, kind: t.kind, at: { in: p.in, slot: p.slot, after: i ? [list[i - 1], list[i - 2] ?? null] : [null] }, props: t.props });
+      have.add(id);
+      return true;
+    };
+    for (const id of changeIds) {
+      for (const op of this.change(id)?.ops ?? []) {
+        if (op.o === "add") { if (need(op.at.in)) { ops.push(op); have.add(op.id); } }
+        else if (op.o === "set") { if (need(op.id)) ops.push(op); }
+        else if (op.o === "move") { if (need(op.id) && need(op.at.in)) ops.push(op); }
+        else if (op.o === "del") { const ids = op.ids.filter((x) => have.has(x)); if (ids.length) ops.push({ o: "del", ids }); }
+        else if (op.o === "rename") ops.push(op);
+      }
+    }
+    return ops.length ? this.act(into, who, ops, when) : null;
+  }
+
+  // ------------------------------------------------------------------ views
+
+  /** Everything that counts in a lane right now, or (with `cap`) at an earlier moment. */
+  view(laneId: string, cap?: Seen): View {
+    const seen: Seen = {};
+    const lanesIn = new Set<string>();
+    for (let l: string | undefined = laneId, hops = 0; l && hops < 50; hops++) {
+      lanesIn.add(l);
+      l = this.lanes.get(l)?.on;
+    }
+    const lengthOf = (s: string): number => {
+      const list = this.streams.get(s);
+      if (!list) return 0;
+      // A gap means a piece has not arrived yet: stop there, the rest shows up when it does.
+      let n = 0;
+      while (n < list.length && list[n]) n++;
+      return cap ? Math.min(n, cap[s] ?? 0) : n;
+    };
+    for (const s of this.streams.keys()) if (lanesIn.has(laneOf(s))) { const n = lengthOf(s); if (n) seen[s] = n; }
+
+    let off = new Set<string>();
+    for (let round = 0; round < 12; round++) {
+      const total: Seen = { ...seen };
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const s of Object.keys(total)) {
+          for (const c of (this.streams.get(s) ?? []).slice(0, total[s])) {
+            for (const op of c.ops) {
+              if (op.o !== "join" || off.has(c.id)) continue;
+              for (const j in op.with) {
+                const n = Math.min(op.with[j], lengthOf(j));
+                if (n > (total[j] ?? 0)) { total[j] = n; grew = true; }
+              }
+            }
+          }
+        }
+      }
+      const changes = this.gather(total);
+      const nowOff = switchedOff(changes);
+      const settled = nowOff.size === off.size && [...nowOff].every((x) => off.has(x));
+      off = nowOff;
+      if (settled) return { changes, off, seen: total };
+    }
+    const changes = this.gather(seen);
+    return { changes, off, seen };
+  }
+
+  private gather(seen: Seen): Change[] {
+    const out: Change[] = [];
+    for (const s in seen) for (const c of (this.streams.get(s) ?? []).slice(0, seen[s])) if (c) out.push(c);
+    return out.sort(inOrder);
+  }
+
+  private shownFrom(view: View): Shown {
+    return tidy(State.play(view.changes, view.off));
+  }
+
+  /** The project in a lane, right now. */
+  shown(laneId: string): Shown {
+    return this.current(laneId).shown;
+  }
+
+  shownAt(laneId: string, moment: Seen): Shown {
+    const now = this.current(laneId);
+    return sameSeen(now.view.seen, moment) ? now.shown : this.shownFrom(this.view(laneId, moment));
+  }
+
+  private current(laneId: string): Cached {
+    const view = this.view(laneId);
+    const old = this.cache.get(laneId);
+    if (old && sameSeen(old.view.seen, view.seen)) return old;
+    let state: State | null = null;
+    if (old) {
+      // Usually it is just a few new changes at the end: no need to play it all again.
+      const had = new Set(old.view.changes.map((c) => c.id));
+      const fresh = view.changes.filter((c) => !had.has(c.id));
+      const last = old.state.last;
+      const plain = fresh.length === view.changes.length - old.view.changes.length && fresh.every((c) => (!last || inOrder(last, c) < 0) && c.ops.every((o) => o.o !== "off" && o.o !== "on" && o.o !== "join"));
+      if (plain) {
+        state = old.state;
+        for (const c of fresh) state.apply(c);
+      }
+    }
+    state ??= State.play(view.changes, view.off);
+    const now: Cached = { view, state, shown: tidy(state) };
+    this.cache.set(laneId, now);
+    return now;
+  }
+
+  filesOf(shown: Shown): Files {
+    const out: Files = new Map();
+    for (const id of shown.things.get(ROOT)!.kids.files ?? []) {
+      const f = shown.things.get(id)!;
+      out.set(String(f.props.name), formatOf(f.kind).write(f, shown.things, (h) => this.needBlob(h)));
+    }
+    return out;
+  }
+
+  filesAt(laneId: string, moment?: Seen): Files {
+    return this.filesOf(moment ? this.shownAt(laneId, moment) : this.shown(laneId));
+  }
+
+  needBlob(hash: string): Uint8Array {
+    const b = this.store.blob(hash);
+    if (!b) throw new Error(`A picture or sound is still on its way (${hash.slice(0, 8)})`);
+    return b;
+  }
+
+  // ----------------------------------------------------------------- saving
+
+  private write(lane: string, who: string, ops: Op[], seen: Seen, when: number, blobs: Uint8Array[] = []): Change {
+    const c = this.draft(lane, who, ops, seen, when);
+    this.keep({ t: "change", c }, blobs);
+    return c;
+  }
+
+  private draft(lane: string, who: string, ops: Op[], seen: Seen, when: number): Change {
+    const stream = `${lane}~${this.device}`;
+    const n = (this.streams.get(stream)?.length ?? 0) + 1;
+    return { id: `${stream}#${n}`, stream, n, at: this.top + 1, when, who, seen: { ...seen }, ops };
+  }
+
+  /** Writes steps straight into a lane: how choices are answered. */
+  act(lane: string, who: string, ops: Op[], when = Date.now()): Change {
+    return this.write(lane, who, ops, this.view(lane).seen, when);
+  }
+
+  /**
+   * Keeps whatever is in these files. This never refuses, never asks, and never
+   * overwrites what someone else did in the meantime.
+   */
+  save(laneId: string, files: Files, opts: SaveOptions): SaveResult {
+    const now = this.view(laneId).seen;
+    const wanted = opts.base === undefined ? null : Array.isArray(opts.base) ? opts.base : [opts.base];
+    let base: Seen;
+    if (wanted?.length === 1) base = wanted[0];
+    else {
+      const found = this.grewFrom(laneId, files, wanted ?? undefined);
+      if (found.exact && !wanted && !sameSeen(found.moment, now)) return { is: "old", moment: found.moment };
+      base = found.moment;
+    }
+    // A base from another lane, or from a computer that is ahead of us, is cut down to what we know.
+    const from = this.view(laneId, base);
+    const atHead = sameSeen(from.seen, now);
+    const shown = atHead ? this.current(laneId).shown : this.shownFrom(from);
+    const c = this.draft(laneId, opts.who, [], from.seen, opts.when ?? Date.now());
+    const blobs: Uint8Array[] = [];
+    let k = 0;
+    const mint = () => `${c.id}.${k++}`;
+    const blobNow = new Map<string, Uint8Array>();
+    const next = this.readFiles(shown, files, opts.whole ?? false, mint, (b) => { const h = hashOf(b); if (!blobNow.has(h) && !this.store.hasBlob(h)) { blobNow.set(h, b); blobs.push(b); } return h; });
+
+    let ops = diffThings(shown.things, next);
+    if (!ops.length) return { is: "same" };
+    if (shown.made.size && touchesMade(ops, shown.made)) {
+      ops = diffThings(lookRaw(State.play(from.changes, from.off)).things, next);
+    }
+    for (const id of next.get(ROOT)!.kids.files ?? []) {
+      const f = next.get(id)!, was = shown.things.get(id);
+      if (f.kind !== "text" || !was || !isCode(String(f.props.name))) continue;
+      const r = findRename((was.kids.lines ?? []).map((l) => shown.things.get(l)!), (f.kids.lines ?? []).map((l) => next.get(l)!));
+      if (r) ops.push({ o: "rename", file: id, ...r });
+    }
+    c.ops = ops;
+
+    // Prove it before promising it: play it back and check it says exactly what they made.
+    const trial = State.play(from.changes, from.off);
+    trial.apply(c);
+    let check = tidy(trial);
+    for (let round = 0; round < 3; round++) {
+      const left = diffThings(round < 1 ? check.things : lookRaw(trial).things, next);
+      if (!left.length || (round >= 1 && !diffThings(check.things, next).length)) break;
+      const more: Change = { ...c, ops: left };
+      trial.apply(more);
+      c.ops.push(...left);
+      check = tidy(trial);
+    }
+    const blobOf = (h: string) => blobNow.get(h) ?? this.needBlob(h);
+    for (const [name, bytes] of files) {
+      if (this.saysTheSame(check, name, bytes, blobOf)) continue;
+      // Should never happen. If it does, keep the file itself, byte for byte.
+      const plain = formatFor("blob").read(name, bytes, { before: new Map(), out: new Map(), mint, keepBlob: (b) => { const h = hashOf(b); blobNow.set(h, b); blobs.push(b); return h; } })!;
+      const fix: Op[] = [];
+      for (const id of check.things.get(ROOT)!.kids.files ?? []) if (check.things.get(id)!.props.name === name) fix.push({ o: "del", ids: [id] });
+      fix.push({ o: "add", id: plain.id, kind: "blob", at: { in: ROOT, slot: "files", after: [] }, props: plain.props });
+      trial.apply({ ...c, ops: fix });
+      c.ops.push(...fix);
+      check = tidy(trial);
+      this.problems.push(`${name} was kept whole, because it could not be taken apart safely.`);
+    }
+    this.keep({ t: "change", c }, blobs);
+    return { is: "saved", change: c, woven: !atHead };
+  }
+
+  private saysTheSame(shown: Shown, name: string, bytes: Uint8Array, blob: (h: string) => Uint8Array): boolean {
+    for (const id of shown.things.get(ROOT)!.kids.files ?? []) {
+      const f = shown.things.get(id)!;
+      if (f.props.name !== name) continue;
+      const format = formatOf(f.kind);
+      const written = format.write(f, shown.things, blob);
+      return format.equal ? format.equal(written, bytes) : hashOf(written) === hashOf(bytes);
+    }
+    return false;
+  }
+
+  private readFiles(shown: Shown, files: Files, whole: boolean, mint: () => string, keepBlob: (b: Uint8Array) => string): Things {
+    const out: Things = new Map();
+    const before = shown.things;
+    const root = before.get(ROOT)!;
+    const list: string[] = [];
+    const byName = new Map((root.kids.files ?? []).map((id) => [String(before.get(id)!.props.name), before.get(id)!]));
+    const missing = whole ? [...byName].filter(([n]) => !files.has(n)).map(([, f]) => f) : [];
+    const read = (name: string, bytes: Uint8Array, was?: Thing): string => {
+      for (const format of formatsFor(name)) {
+        const t = format.read(name, bytes, { was: was?.kind === format.kind ? was : undefined, before, out, mint, keepBlob });
+        if (t) return t.id;
+      }
+      throw new Error("unreachable: any file can be kept as it is");
+    };
+    const done = new Set<string>();
+    for (const id of root.kids.files ?? []) {
+      const f = before.get(id)!;
+      const name = String(f.props.name);
+      const bytes = files.get(name);
+      if (bytes) list.push(read(name, bytes, f));
+      else if (!whole) { copyThing(id, before, out); list.push(id); }
+      done.add(name);
+    }
+    for (const [name, bytes] of files) {
+      if (done.has(name)) continue;
+      // A new name with old contents is a file that was renamed.
+      const i = missing.findIndex((f) => similar(this.quietWrite(f, before), bytes, f.kind));
+      const was = i >= 0 ? missing.splice(i, 1)[0] : undefined;
+      list.push(read(name, bytes, was));
+    }
+    out.set(ROOT, { id: ROOT, kind: "project", props: {}, kids: list.length ? { files: list } : {} });
+    return out;
+  }
+
+  private quietWrite(f: Thing, things: Things): Uint8Array | null {
+    try {
+      return formatOf(f.kind).write(f, things, (h) => this.needBlob(h));
+    } catch {
+      return null;
+    }
+  }
+
+  // ----------------------------------------------- which version is this from?
+
+  /**
+   * Someone hands us a file. From a USB stick, an email, a downloads folder full of
+   * "Game (3) FINAL.sb3". Which moment did it grow out of? The one it differs from least.
+   */
+  grewFrom(laneId: string, files: Files, among?: Seen[]): { moment: Seen; exact: boolean } {
+    const marks = new Map([...files].map(([n, b]) => [n, formatsFor(n).map((f) => f.marks(b))[0]]));
+    const distance = (shown: Shown): number => {
+      let d = 0;
+      const have = this.filesOf(shown);
+      for (const [name, m] of marks) {
+        const old = have.get(name);
+        const o = old ? formatsFor(name)[0].marks(old) : new Map<string, number>();
+        for (const [k, n] of m) d += Math.max(0, n - (o.get(k) ?? 0));
+        for (const [k, n] of o) d += Math.max(0, n - (m.get(k) ?? 0));
+      }
+      return d;
+    };
+    if (among?.length) {
+      let best = { moment: among[0], d: Infinity };
+      for (const m of among) {
+        const d = distance(this.shownAt(laneId, m));
+        if (d < best.d) best = { moment: m, d };
+      }
+      return { moment: best.moment, exact: best.d === 0 };
+    }
+    const moments = this.moments(laneId);
+    const picks: number[] = [];
+    for (let i = moments.length - 1, step = 1; i >= 0; i -= step) { picks.push(i); if (picks.length > 40) step = Math.ceil(step * 1.3); }
+    if (!picks.includes(0) && moments.length) picks.push(0);
+    let best = { i: moments.length - 1, d: Infinity };
+    const tried = new Set<number>();
+    const look = (i: number) => {
+      if (i < 0 || i >= moments.length || tried.has(i)) return;
+      tried.add(i);
+      const d = distance(this.shownAt(laneId, moments[i].seen));
+      if (d < best.d || (d === best.d && i > best.i)) best = { i, d };
+    };
+    for (const i of picks) { look(i); if (best.d === 0) break; }
+    // The skipped ones around the best guess might be better still.
+    if (best.d > 0) for (let i = best.i - 25; i <= best.i + 25; i++) look(i);
+    return moments.length ? { moment: moments[best.i].seen, exact: best.d === 0 } : { moment: {}, exact: false };
+  }
+
+  /** Every moment this lane has been through, oldest first. */
+  moments(laneId: string): { seen: Seen; change: Change }[] {
+    const out: { seen: Seen; change: Change }[] = [];
+    const seen: Seen = {};
+    for (const c of this.view(laneId).changes) {
+      mergeSeen(seen, { [c.stream]: c.n });
+      for (const op of c.ops) if (op.o === "join") mergeSeen(seen, op.with);
+      out.push({ seen: { ...seen }, change: c });
+    }
+    return out;
+  }
+
+  // ----------------------------------------------------- switches and choices
+
+  switchOff(laneId: string, who: string, changes: string[], when = Date.now()): Change {
+    return this.act(laneId, who, [{ o: "off", changes }], when);
+  }
+
+  switchOn(laneId: string, who: string, changes: string[], when = Date.now()): Change {
+    return this.act(laneId, who, [{ o: "on", changes }], when);
+  }
+
+  /** Makes a lane look the way it did then. Everything since is switched off, not lost. */
+  goBack(laneId: string, who: string, moment: Seen, when = Date.now()): Change | null {
+    const now = this.view(laneId), then = this.view(laneId, moment);
+    const had = new Set(then.changes.map((c) => c.id));
+    const want = new Set(then.off);
+    for (const c of now.changes) if (!had.has(c.id) && c.ops.some((o) => o.o !== "off" && o.o !== "on")) want.add(c.id);
+    const off = [...want].filter((x) => !now.off.has(x)), on = [...now.off].filter((x) => !want.has(x));
+    const ops: Op[] = [];
+    if (off.length) ops.push({ o: "off", changes: off });
+    if (on.length) ops.push({ o: "on", changes: on });
+    return ops.length ? this.act(laneId, who, ops, when) : null;
+  }
+
+  choices(laneId: string): OpenChoice[] {
+    return this.shown(laneId).choices;
+  }
+
+  /** Picks an option. It is an ordinary change, so it can be undone or changed later like any other. */
+  choose(laneId: string, who: string, choiceId: string, pick: number | { value: Json }, when = Date.now()): Change | null {
+    const c = this.choices(laneId).find((x) => x.id === choiceId);
+    if (!c) return null;
+    const ops: Op[] = typeof pick === "number" ? c.picks[pick] : [{ o: "set", id: c.thing, key: c.key, to: pick.value }];
+    return ops ? this.act(laneId, who, ops, when) : null;
+  }
+
+  // ---------------------------------------------------------------- logbook
+
+  addPage(page: Omit<Page, "id" | "when"> & { id?: string; when?: number }, blob?: Uint8Array): Page {
+    const when = page.when ?? Date.now();
+    const full: Page = { ...page, when, id: page.id ?? `p${hashOf(`${this.device}|${when}|${this.top}|${page.who}`).slice(0, 12)}` };
+    if (blob) full.blob = hashOf(blob);
+    this.keep({ t: "page", at: this.top + 1, by: `${this.device}:${page.who}`, page: full }, blob ? [blob] : []);
+    return full;
+  }
+
+  addStar(star: Omit<Star, "id" | "when"> & { id?: string; when?: number }): Star {
+    const when = star.when ?? Date.now();
+    const full: Star = { ...star, when, id: star.id ?? `s${hashOf(`${this.device}|${when}|${this.top}`).slice(0, 12)}` };
+    this.keep({ t: "star", at: this.top + 1, by: `${this.device}:${star.who}`, star: full });
+    return full;
+  }
+
+  change(id: string): Change | undefined {
+    const [stream, n] = [id.slice(0, id.lastIndexOf("#")), Number(id.slice(id.lastIndexOf("#") + 1))];
+    return this.streams.get(stream)?.[n - 1];
+  }
+
+  /** The person's own latest work that is still switched on: what the Undo button means. */
+  latestBy(laneId: string, who: string): Change | undefined {
+    const v = this.view(laneId);
+    for (let i = v.changes.length - 1; i >= 0; i--) {
+      const c = v.changes[i];
+      if (c.who === who && !v.off.has(c.id) && laneOf(c.stream) === laneId && c.ops.some((o) => o.o !== "off" && o.o !== "on")) return c;
+    }
+    return undefined;
+  }
+}
+
+function switchedOff(changes: Change[]): Set<string> {
+  const off = new Set<string>();
+  for (const c of changes) for (const op of c.ops) {
+    if (op.o === "off") for (const id of op.changes) off.add(id);
+    else if (op.o === "on") for (const id of op.changes) off.delete(id);
+  }
+  return off;
+}
+
+function tidy(state: State): Shown {
+  const shown: Shown = { ...lookRaw(state), made: new Set() };
+  const root = shown.things.get(ROOT)!;
+  const names = new Map<string, string>();
+  for (const id of root.kids.files ?? []) {
+    const f = shown.things.get(id)!;
+    formatOf(f.kind).tidy?.(f, shown);
+    // Two new files with one name: the second gets a number.
+    let name = String(f.props.name);
+    for (let n = 2; names.has(name.toLowerCase()); n++) name = String(f.props.name).replace(/(\.[^.]*)?$/, (ext) => ` ${n}${ext}`);
+    names.set(name.toLowerCase(), id);
+    f.props.name = name;
+  }
+  return shown;
+}
+
+function touchesMade(ops: Op[], made: Set<string>): boolean {
+  return ops.some((op) => {
+    if (op.o === "set") return made.has(op.id);
+    if (op.o === "move" || op.o === "add") return made.has(op.at.in) || op.at.after.some((a) => a !== null && made.has(a)) || (op.o === "move" && made.has(op.id));
+    if (op.o === "del") return op.ids.some((i) => made.has(i));
+    return false;
+  });
+}
+
+function copyThing(id: string, from: Things, to: Things): void {
+  const t = from.get(id)!;
+  to.set(id, t);
+  for (const slot in t.kids) for (const k of t.kids[slot]) copyThing(k, from, to);
+}
+
+function similar(a: Uint8Array | null, b: Uint8Array, kind: string): boolean {
+  if (!a) return false;
+  const f = formatOf(kind);
+  let ma: Map<string, number>, mb: Map<string, number>;
+  try { ma = f.marks(a); mb = f.marks(b); } catch { return false; }
+  let shared = 0, total = 0;
+  for (const [k, n] of ma) { total += n; shared += Math.min(n, mb.get(k) ?? 0); }
+  for (const n of mb.values()) total += n;
+  return total > 0 && (2 * shared) / total >= 0.5;
+}
