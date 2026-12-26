@@ -7,6 +7,10 @@
     ".": "./src/server.ts"
   },
   "dependencies": {
-    "@git4kids/core": "0.1.0"
+    "@git4kids/core": "0.1.0",
+    "@git4kids/desk": "0.1.0"
+  },
+  "bin": {
+    "g4k-hub": "src/main.ts"
   }
 }

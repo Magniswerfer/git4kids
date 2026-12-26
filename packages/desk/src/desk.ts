@@ -50,8 +50,8 @@ export function overview(p: Project, lane: string, who: string): Overview {
     files: filesOf(shown),
     canUndo: !!p.latestBy(lane, who),
     canRedo: !!p.undone(lane, who),
-    choices: shown.choices.filter((c) => !c.small).length,
-    small: shown.choices.filter((c) => c.small).length,
+    choices: ownChoices(p, lane).filter((c) => !c.small).length,
+    small: ownChoices(p, lane).filter((c) => c.small).length,
     people: sharesOf(p, lane),
     last: last ? { who: last.who, when: last.when } : null,
     steps: story(p, lane).filter((e) => e.t === "step").length,
@@ -80,10 +80,18 @@ export const parts = (p: Project, lane: string, from: Seen, to: Seen, locale: st
 
 // -------------------------------------------------------------------- choices
 
+/** A try-out does not bother anybody with choices that belong to the project it was built on. */
+function ownChoices(p: Project, lane: string): OpenChoice[] {
+  const on = p.lane(lane).on, all = p.shown(lane).choices;
+  if (lane === MAIN || !on) return all;
+  const below = new Set(p.shown(on).choices.map((c) => c.id));
+  return all.filter((c) => !below.has(c.id));
+}
+
 /** Each choice with its options drawn out: not "a or b?" but what each would really give. */
 export function choices(p: Project, lane: string, locale: string): ChoiceView[] {
   const shown = p.shown(lane);
-  return shown.choices.map((c) => ({
+  return ownChoices(p, lane).map((c) => ({
     id: c.id, kind: c.kind, small: !!c.small, key: c.key, now: c.now,
     in: homeName(shown, c.thing),
     options: c.options.map((o, i) => ({ who: o.who, when: o.when, ...picture(p, lane, shown, c, i, locale) })),

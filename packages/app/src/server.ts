@@ -15,7 +15,7 @@ import { chaptersFor, starter } from "@git4kids/desk/starters";
 import type { Hello } from "@git4kids/desk/types";
 import { Shelf, colorFor } from "./shelf.ts";
 import type { News } from "./shelf.ts";
-import { fetchFrom, hubNews, joinHub, leaveHub, onHub, shareWith, shared, syncAll } from "./hub.ts";
+import { clubOf, fetchFrom, hubNews, joinHub, leaveHub, onHub, shareWith, shared, syncAll } from "./hub.ts";
 
 const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../web/dist");
 const KINDS = ["scratch", "blocks", "web", "code"];
@@ -92,8 +92,8 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
         return json({ id: shelf.adopt(who, dir).info.id });
       }
       case "POST hub": {
-        const a = readJson<{ do: "join"; url: string; name: string; word: string } | { do: "leave" } | { do: "fetch"; id: string }>(body);
-        if (a.do === "join") await joinHub(home, a.url, a.name, a.word);
+        const a = readJson<{ do: "join"; url: string; code: string; name: string; word: string } | { do: "leave" } | { do: "fetch"; id: string }>(body);
+        if (a.do === "join") await joinHub(home, a.url, a.code, a.name, a.word);
         else if (a.do === "fetch") await fetchFrom(shelf, a.id);
         else leaveHub(home);
         return json(hello());
@@ -113,6 +113,7 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
           const f = shelf.folders.get(parts[1])?.get(url.searchParams.get("lane") ?? MAIN);
           return json({ dir: f?.dir ?? null, trouble: f?.trouble ?? null });
         }
+        if (parts[2] === "club") return json(await clubOf(home, p.info.id, method, method === "GET" ? undefined : readJson(body)));
         if (method === "POST" && parts[2] === "share") { await shareWith(home, p); return json({ ok: true }); }
         // Anything saved from outside comes first, so it can never be overtaken by what happens here.
         if (method !== "GET") shelf.takeIn(p.info.id);

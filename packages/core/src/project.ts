@@ -115,7 +115,8 @@ export class Project {
   private streams = new Map<string, Change[]>();
   private newest = new Map<string, { at: number; by: string }>();
   private known = new Set<string>();
-  private top = 0;
+  /** The highest place in the agreed order so far. */
+  top = 0;
   private cache = new Map<string, Cached>();
   /** Every change in the order this program heard of it. */
   private heard: Change[] = [];
@@ -778,6 +779,40 @@ function renamed(c: Change, was: string, name: string, from: number): Change {
   const seen: Seen = { ...c.seen };
   if ((seen[was] ?? 0) >= from) { seen[name] = seen[was] - from + 1; if (from > 1) seen[was] = from - 1; else delete seen[was]; }
   return { ...swapped, stream: name, n: c.n - from + 1, seen };
+}
+
+/**
+ * What somebody made in their own copy of a project, as a try-out in the project it came from.
+ * Doing it again later adds only what is new since.
+ */
+export function offering(copy: Project, home: Project, lane: Lane): { records: string[]; blobs: Uint8Array[] } {
+  const fresh = copy.view(MAIN).changes.filter((c) => { const h = home.change(c.id); return !h || printOf(h) !== printOf(c); });
+  const from = new Map<string, number>();
+  for (const c of fresh) if (laneOf(c.stream) === MAIN) from.set(c.stream, Math.min(from.get(c.stream) ?? Infinity, c.n));
+  const nameOf = (stream: string) => `${lane.id}~${stream.slice(stream.indexOf("~") + 1)}`;
+  const seen = (s: Seen): Seen => {
+    const out: Seen = {};
+    for (const k in s) { const f = from.get(k); if (f && s[k] >= f) { out[nameOf(k)] = s[k] - f + 1; if (f > 1) out[k] = f - 1; } else out[k] = s[k]; }
+    return out;
+  };
+  // Names of things and changes look like "main~a1b2#12"; nothing a kid writes does.
+  const swap = <T>(v: T): T => JSON.parse(JSON.stringify(v).replace(/(main~[\w.-]+)#(\d+)/g, (all, stream: string, n: string) => { const f = from.get(stream); return f && Number(n) >= f ? `${nameOf(stream)}#${Number(n) - f + 1}` : all; })) as T;
+  const last = new Map<string, Change>(), out: Rec[] = [{ t: "lane", at: copy.top, by: `offer:${lane.who}`, lane }];
+  for (const c of fresh) {
+    const f = from.get(c.stream);
+    const now: Change = { ...c, ...(f ? { stream: nameOf(c.stream), n: c.n - f + 1 } : {}), seen: seen(c.seen), ops: swap(c.ops).map((op) => (op.o === "join" ? { ...op, with: seen(op.with) } : op)) };
+    now.id = `${now.stream}#${now.n}`;
+    delete now.prev;
+    delete now.did;
+    if (c.did?.k === "keep") now.did = c.did;
+    const before = last.get(now.stream);
+    if (before) now.prev = printOf(before);
+    last.set(now.stream, now);
+    out.push({ t: "change", c: now });
+  }
+  // Try-outs that were kept in the copy come along, so that what they joined is there.
+  for (const l of new Set(fresh.map((c) => laneOf(c.stream)))) if (l !== MAIN && !home.lanes.has(l)) out.push({ t: "lane", at: copy.top, by: `offer:${lane.who}`, lane: copy.lane(l) });
+  return { records: out.map((r) => JSON.stringify(r)), blobs: copy.store.blobs().filter((h) => !home.store.hasBlob(h)).map((h) => copy.store.blob(h)!) };
 }
 
 function switchedOff(changes: Change[]): Set<string> {

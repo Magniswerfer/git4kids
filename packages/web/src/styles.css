@@ -151,7 +151,7 @@ button.cover:hover { transform: translateY(-9px); }
 .entry textarea { width: 100%; }
 .nudge { padding: 8px 16px; background: #e8f0f8; font-size: 15.500px; }
 .composer { display: grid; gap: 6px; padding: 10px 14px; border-top: 2px solid var(--rule); background: #fff; border-radius: 0 0 5px 0; max-height: 62%; overflow-y: auto; }
-textarea, input:not([type="checkbox"], [type="radio"]) { width: 100%; padding: 9px 12px; border: 2px solid #8493a8; border-radius: 7px; background: #fff; resize: none; }
+textarea, input:not([type="checkbox"], [type="radio"]) { width: 100%; padding: 9px 12px; border: 2px solid #8493a8; border-radius: 7px; background: #fff; resize: none; min-height: 45px; }
 textarea:focus, input:not([type="checkbox"], [type="radio"]):focus { border-color: var(--pen); outline: 2px solid var(--pen); outline-offset: 0; }
 ::placeholder { color: #66718a; opacity: 1; }
 .composer .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 0 2px; } .composer .tools .main { margin-left: auto; }
@@ -216,6 +216,8 @@ textarea:focus, input:not([type="checkbox"], [type="radio"]):focus { border-colo
   .top { padding: 8px 10px; gap: 5px; min-height: 56px; } .top h1 { font-size: 23px; } .from { display: none; }
   .me span:not(.faces) { display: none; } .me { padding: 5px; }
   .tabs { padding: 0 12px; }
+  .slim span { display: none; } .slim { padding: 6px; min-width: 42px; }
+  .log-head, .chapters { padding-left: 16px; }
   .book { grid-template-columns: minmax(0, 1fr); margin: 0; border-radius: 0; padding: 7px; }
   .page.project, .page.squared { border-radius: 4px; border: 0; }
   .side-project .page.squared, .side-logbook .page.project { display: none; }

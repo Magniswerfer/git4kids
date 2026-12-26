@@ -48,8 +48,8 @@ export function Book({ id, lane }: { id: string; lane: string }) {
           <h1><button type="button" disabled={readOnly} title={readOnly ? undefined : t("renameProject")} onClick={() => setOpen("cover")}>{o.info.name}</button></h1>
           <span className="space" />
           {o.info.from && <span className="from">{t("remixOf", { name: o.info.from.name, who: o.info.from.who })}</span>}
-          {(hello.place === "hub" || hello.hub) && <Button onClick={() => setOpen("hub")}>{t("hub")}</Button>}
-          <Button onClick={() => setOpen("take")}>{t("take")}</Button>
+          {(hello.place === "hub" || hello.hub) && <Button className="slim" icon="show" aria-label={t("hub")} onClick={() => setOpen("hub")}>{t("hub")}</Button>}
+          <Button className="slim" icon="file" aria-label={t("take")} onClick={() => setOpen("take")}>{t("take")}</Button>
           {hello.place === "here" && <button type="button" className="me" onClick={() => setOpen("who")}><Face who={hello.who} /><span>{hello.who}</span></button>}
         </header>
         <nav className="tabs" aria-label={t("oldTries")}>

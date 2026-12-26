@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import type { Chapter, Entry, Hit, Overview, Page, Star, Step } from "@git4kids/desk/types";
-import { sayFacts } from "@git4kids/desk/words";
+import { sayFacts, upper } from "@git4kids/desk/words";
 import { act, useData, usePress } from "./api.ts";
 import { Composer, PageMedia } from "./composer.tsx";
 import { Hunt } from "./hunt.tsx";
@@ -40,7 +40,7 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
       <header className="log-head">
         <h2>{t("logbook")}</h2>
         <span className="space" />
-        {!readOnly && <Button look="quiet" icon="star" onClick={() => setOpen("star")}>{t("star")}</Button>}
+        {!readOnly && <Button look="quiet" className="slim" icon="star" aria-label={t("star")} onClick={() => setOpen("star")}>{t("star")}</Button>}
         <Button look="quiet" icon="find" title={t("find")} aria-label={t("find")} onClick={() => setOpen("find")} />
         {steps.length > 2 && <Button look="quiet" icon="bug" title={t("bugHunt")} aria-label={t("bugHunt")} onClick={() => setOpen("hunt")} />}
         <Button look="quiet" icon="show" title={t("present")} aria-label={t("present")} onClick={() => go(`/p/${id}/show`)} />
@@ -55,7 +55,7 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
         {story && !list.length && <p className="empty">{t("emptyLog")}</p>}
         <ol className="log">
           {list.map((e) => {
-            const d = sayDay(lang, e.when), head = d !== day ? <li key={`d${e.when}`} className="day">{d}</li> : null;
+            const d = sayDay(lang, e.when), head = d !== day ? <li key={`d${e.when}`} className="day">{upper(d)}</li> : null;
             day = d;
             return [head, e.t === "step" ? <StepLine key={e.step.id} step={e.step} project={id} lane={lane} readOnly={readOnly} onOpen={() => setStep(e.step)} />
               : e.t === "star" ? <StarLine key={e.star.id} star={e.star} project={id} readOnly={readOnly} />

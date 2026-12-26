@@ -41,7 +41,7 @@ export function sayFact(f: Fact, lang: Lang): string {
     case "value": return da ? `ændrede ${f.from} til ${f.to}${inside(f.in)}` : `changed ${f.from} to ${f.to}${inside(f.in)}`;
     case "blocks": {
       const p = da
-        ? [f.added && `satte ${n(f.added, "blok", "blokke")} på`, f.removed && `tog ${n(f.removed, "blok", "blokke")} væk`, f.moved && `rettede på ${n(f.moved, "blok", "blokke")}`]
+        ? [f.added && `tilføjede ${n(f.added, "blok", "blokke")}`, f.removed && `fjernede ${n(f.removed, "blok", "blokke")}`, f.moved && `rettede på ${n(f.moved, "blok", "blokke")}`]
         : [f.added && `added ${n(f.added, "block", "blocks")}`, f.removed && `took away ${n(f.removed, "block", "blocks")}`, f.moved && `adjusted ${n(f.moved, "block", "blocks")}`];
       return `${list(p.filter(Boolean) as string[], da ? "og" : "and")}${inside(f.in)}`;
     }

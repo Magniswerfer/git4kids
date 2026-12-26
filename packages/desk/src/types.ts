@@ -87,6 +87,9 @@ export interface Hello {
   downloads?: boolean;
   hub?: { url: string; name: string } | null;
   warnings?: string[];
+  /** Only on a hub. */
+  role?: "pupil" | "teacher";
+  rooms?: { id: string; name: string }[];
 }
 
 export interface Card {
@@ -99,4 +102,46 @@ export interface Card {
   choices: number;
   steps: number;
   folder?: string;
+  /** On a hub: shown to the class. */
+  shown?: boolean;
 }
+
+/** Around a project on a hub: who is in on it, and what the person looking may do. */
+export interface Club {
+  shown: boolean;
+  /** Works on it. */
+  member: boolean;
+  teacher: boolean;
+  members: Person[];
+  /** Others in the class who could be asked to join in. Only told to members. */
+  others: Person[];
+  /** This is somebody's own version of another project in the class. */
+  from?: { id: string; name: string; who: string; waiting: number };
+}
+export interface Person { id: string; name: string }
+
+export type ClubAct =
+  | { do: "show" | "hide" | "leave" | "remix" | "offer" }
+  | { do: "add"; person: string }
+  | { do: "say"; text: string; chapter?: string }
+  | { do: "report"; page?: string; why?: string }
+  | { do: "erase"; name: string };
+
+/** A class, as the person looking may see it. */
+export interface Room {
+  id: string;
+  name: string;
+  teacher: string;
+  shown: Card[];
+  /** The rest is only for the teacher. */
+  code?: string;
+  open?: boolean;
+  pupils?: { id: string; name: string; came: number; wrote: number | null; projects: Card[] }[];
+  reports?: { id: string; project: string; name: string; who: string; why: string; at: number; page?: string; text?: string }[];
+}
+
+export type RoomAct =
+  | { do: "word"; person: string }
+  | { do: "remove"; person: string }
+  | { do: "door"; open: boolean }
+  | { do: "handled"; report: string };

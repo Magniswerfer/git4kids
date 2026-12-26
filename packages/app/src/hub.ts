@@ -11,6 +11,7 @@ import type { Shelf } from "./shelf.ts";
 
 interface Link { next: number; epoch: string; sent: number; blobs: Set<string> }
 const links = new Map<string, Link>();
+const linkOf = (home: Home, id: string): string => `${home.data}|${home.settings.hub?.url}|${id}`;
 let trouble: string | null = null;
 export const hubNews = (): string[] => (trouble ? [`hub:${trouble}`] : []);
 
@@ -32,14 +33,14 @@ async function ask<T>(hub: NonNullable<Settings["hub"]>, method: string, at: str
   return (res.headers.get("content-type")?.startsWith("application/json") ? await res.json() : new Uint8Array(await res.arrayBuffer())) as T;
 }
 
-export async function joinHub(home: Home, url: string, name: string, word: string): Promise<void> {
+export async function joinHub(home: Home, url: string, code: string, name: string, word: string): Promise<void> {
   let at: URL;
   try { at = new URL(/^https?:/.test(url) ? url : `https://${url}`); } catch { throw new Oops("That does not look like the address of a hub"); }
   // A secret word must not travel in the open, except to this very computer.
   if (at.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(at.hostname)) throw new Oops("A hub has to have an address that begins with https");
   let got: { key: string; name: string };
   try {
-    got = await ask({ url: at.origin, name, key: "" }, "POST", "key", { name, word });
+    got = await ask({ url: at.origin, name, key: "" }, "POST", "key", { code, name, word });
   } catch (e) {
     if (e instanceof Oops) throw e;
     throw new Oops("There was no answer from that hub");
@@ -69,12 +70,17 @@ export async function fetchFrom(shelf: Shelf, id: string): Promise<void> {
   shelf.take(await ask<Uint8Array>(hub, "GET", `p/${encodeURIComponent(id)}/export?as=pile`));
   writeWhole(sharedFile(shelf.home), JSON.stringify([...new Set([...shared(shelf.home), id])]));
 }
+/** What is around a project on the hub, asked for on behalf of the screens here. */
+export const clubOf = (home: Home, id: string, method: string, body?: unknown): Promise<unknown> => {
+  if (!home.settings.hub) throw new Oops("You have not joined a hub yet");
+  return ask(home.settings.hub, method, `p/${encodeURIComponent(id)}/club`, body);
+};
 export const onHub = (home: Home): Promise<unknown> => (home.settings.hub ? ask(home.settings.hub, "GET", "cards") : Promise.resolve([]));
 
 export async function syncProject(home: Home, p: Project): Promise<number> {
   const hub = home.settings.hub!;
   const id = p.info.id, at = `sync/${id}`;
-  let link = links.get(`${hub.url}|${id}`);
+  let link = links.get(linkOf(home, id));
   let records: string[] = [], blobs: string[] = [], send: string[] | null = null;
   const local = p.store.records().length;
   if (link) {
@@ -104,7 +110,7 @@ export async function syncProject(home: Home, p: Project): Promise<number> {
   }
   for (let i = 0; i < (send?.length ?? 0); i += 500) await ask(hub, "POST", `${at}/records`, { records: send!.slice(i, i + 500) });
   const news = p.absorb(records, fresh);
-  links.set(`${hub.url}|${id}`, link);
+  links.set(linkOf(home, id), link);
   return news;
 }
 
@@ -118,7 +124,7 @@ export async function syncAll(shelf: Shelf): Promise<void> {
     } catch (e) {
       // No internet, or the hub is asleep. Everything is still kept here, and goes out next time.
       trouble = e instanceof Oops && e.status === 401 ? "key" : e instanceof Oops && e.status < 500 ? e.message : "offline";
-      links.delete(`${shelf.home.settings.hub?.url}|${id}`);
+      links.delete(linkOf(shelf.home, id));
     }
   }
 }
