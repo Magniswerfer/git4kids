@@ -4,7 +4,7 @@
 //   the logbook leaves nothing out, and both computers end up with the same project.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { MAIN, findIn, laneOf, stepsOf, text, utf8 } from "@git4kids/core";
+import { MAIN, ROOT, findIn, laneOf, stepsOf, text, utf8 } from "@git4kids/core";
 import type { Project, Seen } from "@git4kids/core";
 import { act } from "../src/desk.ts";
 import { copyOf, later, make, together } from "./helpers.ts";
@@ -51,11 +51,12 @@ export function play(seed: number): void {
       if (!had) continue;
       const word = `w${seed}_${words++}()`, next = `${text(had)}${word}\n`;
       log.push(`${who} saves an old one in ${lane}: ${JSON.stringify(next)}`);
-      const gone = before === null;
+      const f = q.shownAt(lane, old).things.get(ROOT)!.kids.files.find((id) => q.shownAt(lane, old).things.get(id)!.props.name === NAME)!, gone = !q.shown(lane).things.has(f);
       q.save(lane, new Map([[NAME, utf8(next)]]), { who, base: old, when });
       typed.push({ line: word, lane });
       assert.ok(anywhere(q, lane).includes(word), fail("what was saved is there"));
-      if (gone) assert.equal(read(q, lane), next, fail("a file that had been taken away comes back whole"));
+      // Two people may each have made a file with this name, and then it may have a number in its name.
+      if (gone) assert.ok([...q.filesAt(lane).values()].some((b) => text(b) === next), fail("a file that had been taken away comes back whole"));
     } else if (d < 0.6) {
       const was = q.canUndo(lane, who);
       log.push(`${who} presses Undo in ${lane}`);
@@ -91,14 +92,17 @@ export function play(seed: number): void {
     } else if (d < 0.86) { log.push(`${who} tries an idea`); if (lanes.length < 3) act(q, who, { do: "try", lane: MAIN, name: `Idea ${i}` }, when); }
     else if (d < 0.93) {
       if (lane === MAIN) continue;
-      const project = read(q, MAIN);
-      log.push(`${who} keeps ${lane}`);
-      act(q, who, { do: "keep", lane }, when);
-      assert.equal(read(q, MAIN), before, fail("what you saw in the idea is what you get"));
+      const project = read(q, MAIN), like = dice() < 0.5, { steps, returned } = q.wentWithout(lane);
+      log.push(`${who} keeps ${lane}${like ? ", and the project is to be just like it" : ""}`);
+      act(q, who, { do: "keep", lane, like }, when);
+      const kept = read(q, MAIN), { off, spared } = q.view(MAIN);
+      if (like || !(steps.length + returned.length)) assert.equal(kept, before, fail("what you saw in the idea is what you get"));
+      else assert.ok(steps.every((c) => !off.has(c.id)) && returned.every((c) => off.has(c.id) || spared.has(c.id)), fail("what has happened in the project since stays"));
       act(q, who, { do: "undo", lane: MAIN }, when);
       assert.equal(read(q, MAIN), project, fail("Undo takes the whole idea out again"));
+      assert.equal(read(q, lane), before, fail("and it is what it was"));
       act(q, who, { do: "redo", lane: MAIN }, when);
-      assert.equal(read(q, MAIN), before, fail("and Redo puts it back in"));
+      assert.equal(read(q, MAIN), kept, fail("and Redo puts it back in"));
     } else { log.push("they put their work together"); together(...kids.map((k) => k.p)); }
 
     // The logbook as somebody has it on the screen all the time, and as it would be after starting again.
@@ -110,6 +114,7 @@ export function play(seed: number): void {
   together(...kids.map((k) => k.p));
   const [a, b] = kids.map((k) => k.p);
   for (const l of a.lanes.keys()) assert.deepEqual(a.filesAt(l), b.filesAt(l), fail(`both computers show the same in ${l}`));
+  for (const { line, lane } of typed) if (lane !== MAIN && a.lane(lane).is === "kept") assert.ok(findIn(a, MAIN, line)[0], fail(`${line} was typed in an idea that was kept, so the project has it`));
   for (const { line, lane } of typed) {
     const hit = findIn(a, lane, line)[0];
     assert.ok(hit, fail(`${line} can be found`));

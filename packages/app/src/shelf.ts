@@ -11,7 +11,7 @@ import type { Card, Found } from "@git4kids/desk/types";
 import { Folder } from "./folder.ts";
 import type { Home } from "./home.ts";
 
-export interface News { project: string; what: "changed" | "folder" | "downloads" | "found" | "new" | "less"; lane?: string; text?: string; change?: string }
+export interface News { project: string; what: "changed" | "folder" | "downloads" | "found" | "new" | "less" | "in" | "awake"; lane?: string; text?: string; change?: string }
 
 type Hit = { project: Project; lane: string; name: string; sure: boolean };
 
@@ -103,7 +103,7 @@ export class Shelf {
   }
 
   cards(): Card[] {
-    return [...this.projects.values()].map((p) => ({ ...card(p), folder: this.folders.get(p.info.id)?.get(MAIN)?.dir, ...(this.isAway(p.info.id) ? { away: true } : {}) })).sort((a, b) => b.last - a.last);
+    return [...this.projects.values()].map((p) => ({ ...card(p), folder: this.folderOf(p.info.id, MAIN)?.dir, ...(this.isAway(p.info.id) ? { away: true } : {}) })).sort((a, b) => b.last - a.last);
   }
 
   /** Somebody went on working in it, so it is not put away any more. */
@@ -146,6 +146,9 @@ export class Shelf {
     if (fresh) this.keepNotes();
   }
 
+  /** The folder of a project or an idea, unless it has been taken away. */
+  folderOf(id: string, lane: string): Folder | undefined { const f = this.folders.get(id)?.get(lane); return f?.note.over ? undefined : f; }
+
   private keepNotes(): void {
     const all: ReturnType<Home["folders"]> = {};
     for (const [id, m] of this.folders) for (const [lane, f] of m) (all[id] ??= {})[lane] = f.note;
@@ -168,26 +171,31 @@ export class Shelf {
     const p = this.projects.get(id);
     if (!p) return false;
     let changed = false, notes = false;
-    for (const [lane, f] of this.folders.get(id) ?? []) {
+    // First everything that was saved in any of them is taken in, and only then are they brought up to date.
+    const all = [...(this.folders.get(id) ?? [])].map(([lane, f]) => ({ lane, f, had: JSON.stringify(f.note.files) }));
+    for (const { lane, f } of all) {
       const l = p.lanes.get(lane);
-      const had = JSON.stringify(f.note.files);
       const r = f.pull(this.home.settings.who || "?", Date.now() + (sure ? 10_000 : 0));
+      if (r) notes = true;
       if (r?.is === "saved") {
         changed = true;
-        // Someone went on working in a try-out that was finished: then it is not finished.
-        if (lane !== MAIN && l && l.is !== "open") p.reopen(this.home.settings.who || "?", lane);
+        // Someone went on working in an idea that was finished. That goes into the project, or the idea goes on.
+        const woke = l && l.is !== "open" ? p.wake(this.home.settings.who || "?", lane) ?? "open" : null;
+        if (woke) this.tell({ project: id, what: woke === "in" ? "in" : "awake", lane, text: l!.name });
         this.outAgain(id);
         this.tell({ project: id, what: "folder", lane });
         for (const u of r.unsure) this.tell({ project: id, what: "less", lane, text: u.file, change: u.change });
       }
+    }
+    for (const { lane, f, had } of all) {
       // A folder that was theirs before it was a project is never taken away.
       const ours = path.dirname(path.resolve(f.dir)) === path.resolve(this.home.projects);
-      if (!r && ((lane !== MAIN && l && l.is !== "open") || (this.isAway(id) && ours))) {
-        if (f.note.at && f.clear()) { this.folders.get(id)!.delete(lane); notes = true; }
+      if ((lane !== MAIN && p.lanes.get(lane)?.is !== "open") || (this.isAway(id) && ours)) {
+        if ((!f.note.over || Object.keys(f.note.files).length > 0) && f.clear()) notes = true;
         continue;
       }
       f.push();
-      if (JSON.stringify(f.note.files) !== had || r) notes = true;
+      if (JSON.stringify(f.note.files) !== had) notes = true;
     }
     if (notes) this.keepNotes();
     return changed;

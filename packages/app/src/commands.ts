@@ -195,7 +195,11 @@ export async function command(argv: string[], at: string, home: Home): Promise<n
         if (o.lanes.length === 1) console.log(t('No ideas yet. Try one with g4k try "..."', 'Ingen idéer endnu. Prøv en med g4k try "..."'));
         return 0;
       }
-      case "keep": { const l = await laneBy(words.join(" ") || undefined); await act({ do: "keep", lane: l.id }); console.log(t(`"${l.name}" is part of the project now.`, `"${l.name}" er en del af projektet nu.`)); return 0; }
+      case "keep": { const l = await laneBy(words.join(" ") || undefined); const like = argv.includes("--like");
+        await act({ do: "keep", lane: l.id, like });
+        console.log(t(`"${l.name}" is part of the project now.`, `"${l.name}" er en del af projektet nu.`));
+        if (l.without && !like) console.log(t("What was made in the project since the idea began is still there. Undo, and write g4k keep --like, if the project should be just like the idea.", "Det der er lavet i projektet, siden ideen begyndte, er der stadig. Fortryd, og skriv g4k keep --like, hvis projektet skal være helt som ideen."));
+        return 0; }
       case "aside": { const l = await laneBy(words.join(" ") || undefined); await act({ do: "aside", lane: l.id, why: flag("-m", "--message") }); console.log(t(`"${l.name}" is put away. It can always be picked up again.`, `"${l.name}" er lagt væk. Det kan altid tages frem igen.`)); return 0; }
       case "bring": {
         const from = await laneBy(flag("--from"));
@@ -216,7 +220,8 @@ export async function command(argv: string[], at: string, home: Home): Promise<n
       }
       case "find": {
         const hits = await ask<Hit[]>("GET", `${p}/find?${q}&q=${encodeURIComponent(words.join(" "))}`);
-        for (const h of hits) { const n = steps.findIndex((s) => s.id === h.step) + 1; console.log(`${paint(33, n ? String(n).padStart(4) : "   ✎")}  ${h.who}  ${h.text}${h.still ? "" : paint(2, ` (${t("taken away since", "fjernet siden")})`)}`); }
+        const view0 = await view();
+        for (const h of hits) { const n = h.lane ? 0 : steps.findIndex((s) => s.id === h.step) + 1; console.log(`${paint(33, n ? String(n).padStart(4) : "   ✎")}  ${h.who}  ${h.text}${h.lane ? paint(2, ` (${h.lane === "main" ? t("in the project", "i projektet") : `${t("in the idea", "i ideen")} ${view0.lanes.find((l) => l.id === h.lane)?.name}`})`) : ""}${h.still ? "" : paint(2, ` (${t("taken away since", "fjernet siden")})`)}`); }
         if (!hits.length) console.log(t("Nothing like that has ever been here.", "Sådan noget har aldrig været her."));
         return 0;
       }

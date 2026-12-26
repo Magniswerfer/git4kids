@@ -118,14 +118,14 @@ export async function serve(shelf: Shelf, port = 0, every = 1000): Promise<Runni
         const p = shelf.get(parts[1]);
         if (!p) throw new Oops("That project is not on this computer", 404);
         if (method === "POST" && parts[2] === "folder") {
-          const f = shelf.folders.get(parts[1])?.get(url.searchParams.get("lane") ?? MAIN);
+          const f = shelf.folderOf(parts[1], url.searchParams.get("lane") ?? MAIN);
           if (!f) throw new Oops("There is no folder for that", 404);
           openWith(f.dir);
           return json({ dir: f.dir });
         }
         if (method === "POST" && parts[2] === "look") { shelf.takeIn(p.info.id, true); return json({ ok: true }); }
         if (method === "GET" && parts[2] === "where") {
-          const f = shelf.folders.get(parts[1])?.get(url.searchParams.get("lane") ?? MAIN);
+          const f = shelf.folderOf(parts[1], url.searchParams.get("lane") ?? MAIN);
           return json({ dir: f?.dir ?? null, trouble: f?.trouble ?? null });
         }
         if (parts[2] === "club") return json(await clubOf(home, p, method, method === "GET" ? undefined : readJson(body)));

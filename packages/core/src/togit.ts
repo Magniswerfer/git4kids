@@ -75,7 +75,7 @@ export function toGit(p: Project, words: GitWords): Map<string, Uint8Array> {
     grow(seen, s.after);
     const parents = head ? [head] : [];
     let message = words.step(s);
-    for (const id of s.changes) for (const op of p.change(id)?.ops ?? []) if (op.o === "join") {
+    for (const id of s.changes) for (const op of p.change(id)?.did?.k === "back" ? [] : p.change(id)?.ops ?? []) if (op.o === "join") {
       grow(seen, op.with);
       const other = heads.get(op.lane)?.id;
       if (other && !parents.includes(other)) parents.push(other);

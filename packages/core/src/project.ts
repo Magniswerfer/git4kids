@@ -7,6 +7,7 @@ import { stampOfSb3 } from "./formats/scratch.ts";
 import { findRename, isCode } from "./formats/text.ts";
 import { lookRaw, same } from "./look.ts";
 import type { OpenChoice } from "./look.ts";
+import type { Node } from "./state.ts";
 import { Order, State, inOrder, laneOf, saw } from "./state.ts";
 import type { Store } from "./store.ts";
 import type { Change, Did, Json, Lane, Op, Seen, Thing } from "./types.ts";
@@ -64,6 +65,8 @@ type Rec =
 export interface Star { id: string; name: string; lane: string; moment: Seen; when: number; who: string; removed?: boolean }
 
 export const MAIN = "main";
+/** Somebody else's version of the project, given to it as an idea. What they do after it was kept waits for a new yes. */
+export const isOffer = (lane: string): boolean => lane.startsWith("r");
 export { laneOf };
 
 const mergeSeen = (into: Seen, more: Seen): Seen => {
@@ -99,7 +102,15 @@ export interface View {
   lanes: Set<string>;
   /** A joined try-out mentions work that has not arrived here yet. */
   short: boolean;
+  /** Every try-out that was put in, also those that were taken out again. */
+  joins: Join[];
 }
+
+/**
+ * `reach` is how much of the try-out came along. That is what was in it when it was kept, and also what
+ * somebody was doing in it without knowing yet that it had been kept: their work is for the project too.
+ */
+export interface Join { by: Change; op: Extract<Op, { o: "join" }>; reach: Seen }
 
 export type SaveResult =
   /** Kept. */
@@ -145,6 +156,9 @@ export class Project {
   private marksCount = 0;
   private stamps = new Map<number, number>();
   private stampsUpto = 0;
+  /** Every word about switching a change on or off. */
+  private said = new Map<string, { by: Change; on: boolean }[]>();
+  private saidUpto = 0;
   /** The highest place in the agreed order so far. */
   top = 0;
   private cache = new Map<string, Cached>();
@@ -207,7 +221,7 @@ export class Project {
     const old = this.newest.get(slot);
     if (old && (old.at > r.at || (old.at === r.at && old.by >= r.by))) return true;
     this.newest.set(slot, { at: r.at, by: r.by });
-    if (r.t === "lane") { this.lanes.set(r.lane.id, r.lane); this.laneRev++; }
+    if (r.t === "lane") { this.lanes.set(r.lane.id, this.stillGoing(r.lane)); this.laneRev++; }
     else if (r.t === "page") { this.pages.set(r.page.id, r.page); this.pagesRev++; }
     else if (r.t === "star") { this.stars.set(r.star.id, r.star); this.pagesRev++; }
     else this.info = r.info;
@@ -222,6 +236,16 @@ export class Project {
     s[c.n - 1] = c;
     this.streams.set(c.stream, s);
     this.heard.push(c);
+    const lane = this.lanes.get(laneOf(c.stream));
+    if (lane?.is === "aside" && this.stillGoing(lane) !== lane) { this.lanes.set(lane.id, this.stillGoing(lane)); this.laneRev++; }
+  }
+
+  /** Somebody who was working in an idea when it was put away goes on working in it. */
+  private stillGoing(lane: Lane): Lane {
+    const { upto } = lane;
+    if (lane.is !== "aside" || !upto) return lane;
+    for (const [s, list] of this.streams) if (laneOf(s) === lane.id && list.length > (upto[s] ?? 0)) return { ...lane, is: "open" };
+    return lane;
   }
 
   /**
@@ -257,12 +281,15 @@ export class Project {
     this.heard = [...this.streams.values()].flat();
     this.cache.clear();
     this.marksKnown.clear();
+    this.said.clear();
+    this.saidUpto = 0;
   }
 
   /** Takes in what another program has written to the same pile since we last looked. */
   refresh(): number {
     let n = 0;
     for (const line of this.store.refresh?.() ?? []) if (this.learn(line)) n++;
+    if (n) this.reopenUnfinished();
     return n;
   }
 
@@ -289,6 +316,7 @@ export class Project {
     this.store.add(fresh, blobs);
     let n = 0;
     for (const l of fresh) if (this.learn(l)) n++;
+    if (n) this.reopenUnfinished();
     return n;
   }
 
@@ -319,18 +347,66 @@ export class Project {
     return l;
   }
 
-  /** The try-out worked: put it into what it was built on. */
-  keepTryOut(who: string, id: string, when = Date.now()): Change {
+  /**
+   * The try-out worked: put it into what it was built on. If it went back to an earlier moment to begin
+   * there, then what was made in the project since stays, unless the project is to be `like` the try-out.
+   */
+  keepTryOut(who: string, id: string, when = Date.now(), like = false): Change {
     const lane = this.lane(id);
     const into = lane.on ?? MAIN;
-    const c = this.write(into, who, [{ o: "join", lane: id, with: this.view(id).seen }], this.view(into).seen, when, { k: "keep", lane: id, name: lane.name });
+    const { backs, steps, returned } = this.wentWithout(id), v = this.view(id), ops: Op[] = [{ o: "join", lane: id, with: v.seen }];
+    if (!like && steps.length + returned.length) {
+      // Going back does not count for the project. What it did inside the idea itself still does.
+      const mine = v.changes.filter((c) => laneOf(c.stream) === id && !c.ops.every((o) => o.o === "off" || o.o === "on")), said = new Set(backs.flatMap((c) => c.ops.flatMap((o) => (o.o === "off" || o.o === "on" ? o.changes : []))));
+      const off = mine.filter((c) => said.has(c.id) && v.off.has(c.id)).map((c) => c.id), on = mine.filter((c) => said.has(c.id) && !v.off.has(c.id)).map((c) => c.id);
+      if (off.length) ops.push({ o: "off", changes: off });
+      if (on.length) ops.push({ o: "on", changes: on });
+      ops.push({ o: "off", changes: backs.map((c) => c.id) });
+    }
+    const c = this.write(into, who, ops, this.view(into).seen, when, { k: "keep", lane: id, name: lane.name });
     this.setLane(who, { ...lane, is: "kept" });
     return c;
   }
 
+  /** What an idea is without (or has again) only because it went back to an earlier moment of the project. */
+  wentWithout(id: string): { backs: Change[]; steps: Change[]; returned: Change[] } {
+    const v = this.view(id), backs = v.changes.filter((c) => laneOf(c.stream) === id && c.did?.k === "back" && !v.off.has(c.id));
+    if (!backs.length) return { backs, steps: [], returned: [] };
+    const on = this.view(this.lane(id).on ?? MAIN), back = new Set(backs), again = new Set(backs.flatMap((c) => c.ops.flatMap((o) => (o.o === "on" ? o.changes : []))));
+    return {
+      backs,
+      steps: on.changes.filter((c) => !on.off.has(c.id) && v.words.get(c.id)?.every((w) => back.has(w))),
+      returned: on.changes.filter((c) => on.off.has(c.id) && again.has(c.id) && !v.off.has(c.id)),
+    };
+  }
+
   /** Not this time. It moves to the shelf, where it can always be picked up again. */
   setAside(who: string, id: string): void {
-    this.setLane(who, { ...this.lane(id), is: "aside" });
+    this.setLane(who, { ...this.lane(id), is: "aside", upto: this.lengths(id) });
+  }
+
+  /** Is everything that was ever done in an idea in the project as well? */
+  private allIn(id: string): boolean {
+    const { seen } = this.view(this.lane(id).on ?? MAIN);
+    return [...this.streams].every(([s, list]) => laneOf(s) !== id || (seen[s] ?? 0) >= list.length);
+  }
+
+  /** An idea counts as kept while somebody else has work in it that is not in the project. Then it goes on. */
+  private reopenUnfinished(): void {
+    for (const l of [...this.lanes.values()]) {
+      if (l.is !== "kept") continue;
+      const on = this.view(l.on ?? MAIN);
+      if (!on.short && on.joins.some((j) => j.op.lane === l.id) && !this.allIn(l.id)) this.reopen(l.who, l.id);
+    }
+  }
+
+  /** Something was saved in an idea that was finished. Unless it went into the project, the idea goes on. */
+  wake(who: string, id: string): "open" | "in" | null {
+    const lane = this.lane(id);
+    if (id === MAIN || lane.is === "open") return null;
+    if (lane.is === "kept" && this.allIn(id)) return "in";
+    this.reopen(who, id);
+    return "open";
   }
 
   reopen(who: string, id: string): void {
@@ -347,7 +423,7 @@ export class Project {
   followSwitches(who: string, laneId: string, before: Set<string>): void {
     const after = this.keptIn(laneId);
     for (const l of before) if (!after.has(l) && this.lanes.get(l)?.is === "kept") this.reopen(who, l);
-    for (const l of after) if (!before.has(l) && this.lanes.get(l)?.is === "open") this.setLane(who, { ...this.lane(l), is: "kept" });
+    for (const l of after) if (!before.has(l) && this.lanes.get(l)?.is === "open" && this.allIn(l)) this.setLane(who, { ...this.lane(l), is: "kept" });
   }
 
   /** Bring one change (or a few) from anywhere into this lane, without the rest. */
@@ -409,22 +485,57 @@ export class Project {
     // Everything a try-out that was kept brings along, and what was kept into it before that. The work
     // of one that was kept and then switched off stays in the list, switched off, so that its
     // neighbours keep their place and it can come back to exactly where it was.
-    const all: Seen = { ...seen };
+    const all: Seen = { ...seen }, joins = new Map<Op, Join>(), everything: Seen = {}, brought = new Set<string>(), upto: Seen = {};
+    for (const s of this.streams.keys()) everything[s] = lengthOf(s);
     for (let grew = true; grew;) {
       grew = false;
       for (const s of Object.keys(all)) for (const c of (this.streams.get(s) ?? []).slice(0, all[s])) for (const op of c.ops) {
-        if (op.o !== "join") continue;
-        for (const j in op.with) {
-          // Only its own work: what it had seen of other try-outs has a switch of its own.
+        if (op.o !== "join" || joins.has(op)) continue;
+        const reach: Seen = {};
+        if (Object.keys(op.with).some((j) => laneOf(j) === op.lane && lengthOf(j) < op.with[j])) short = true;
+        // Only its own work: what it had seen of other try-outs has a switch of its own.
+        for (const [j, list] of this.streams) {
           if (laneOf(j) !== op.lane) continue;
-          const n = Math.min(op.with[j], lengthOf(j));
-          if (n < op.with[j]) short = true;
-          if (n > (all[j] ?? 0)) { all[j] = n; grew = true; }
+          const most = lengthOf(j);
+          let n = Math.min(op.with[j] ?? 0, most);
+          if (!isOffer(op.lane) && !isOffer(laneOf(c.stream))) {
+            // Taken out, worked on, and put in again: then it comes as it is by now.
+            const now = this.inForce(everything, c);
+            while (n < most && (now ? !this.inForce(list[n].seen, c) : !saw(list[n], c))) n++;
+          }
+          if (n) reach[j] = n;
+          if (n > (all[j] ?? 0)) all[j] = n;
         }
+        joins.set(op, { by: c, op, reach });
+        brought.add(op.lane);
+        grew = true;
+      }
+      // Whatever somebody has had in front of them, they may have worked on. So that stays in the list, too.
+      if (brought.size) for (const s of Object.keys(all)) for (; (upto[s] ?? 0) < all[s]; upto[s] = (upto[s] ?? 0) + 1) {
+        const c = this.streams.get(s)![upto[s] ?? 0];
+        for (const j in c.seen) if (brought.has(laneOf(j)) && c.seen[j] > (all[j] ?? 0)) { const n = Math.min(c.seen[j], everything[j] ?? 0); if (n > (all[j] ?? 0)) { all[j] = n; grew = true; } }
       }
     }
-    const changes = this.gather(all);
-    return { changes, ...whatCounts(changes, seen, order), order, seen: all, lanes: lanesIn, short };
+    const changes = this.gather(all), put = [...joins.values()];
+    return { changes, ...whatCounts(changes, seen, order, put), order, seen: all, lanes: lanesIn, short, joins: put };
+  }
+
+  /**
+   * As far as somebody knew who had seen this much: was that change there, and not switched off?
+   * Only what was said in the same lane counts: an idea may leave out what it likes.
+   */
+  private inForce(seen: Seen, x: Change, hops = 0): boolean {
+    return (seen[x.stream] ?? 0) >= x.n && (this.lastWord(seen, x, hops)?.on ?? true);
+  }
+
+  private lastWord(seen: Seen, x: Change, hops = 0): { by: Change; on: boolean } | undefined {
+    for (; this.saidUpto < this.heard.length; this.saidUpto++) {
+      const c = this.heard[this.saidUpto];
+      for (const op of c.ops) if (op.o === "off" || op.o === "on") for (const id of op.changes) { const all = this.said.get(id); if (all) all.push({ by: c, on: op.o === "on" }); else this.said.set(id, [{ by: c, on: op.o === "on" }]); }
+    }
+    let last: { by: Change; on: boolean } | undefined;
+    if (hops < 200) for (const w of this.said.get(x.id) ?? []) if (laneOf(w.by.stream) === laneOf(x.stream) && (!last || inOrder(w.by, last.by) > 0) && this.inForce(seen, w.by, hops + 1)) last = w;
+    return last;
   }
 
   private gather(seen: Seen): Change[] {
@@ -482,10 +593,12 @@ export class Project {
     for (let i = old.upto; i < this.heard.length; i++) {
       const c = this.heard[i];
       if (!old.view.lanes.has(laneOf(c.stream))) {
-        if (old.view.short) return null;
+        // Work in a try-out from before anybody there knew that it was kept.
+        if (old.view.short || old.view.joins.some((j) => j.op.lane === laneOf(c.stream) && !this.inForce(c.seen, j.by))) return null;
         continue;
       }
       if (c.n !== (seen[c.stream] ?? 0) + 1 || (last && inOrder(last, c) >= 0) || c.ops.some((o) => o.o === "off" || o.o === "on" || o.o === "join")) return null;
+      if (old.view.joins.length) for (const s in c.seen) if (c.seen[s] > (seen[s] ?? 0) && old.view.joins.some((j) => j.op.lane === laneOf(s))) return null;
       // Somebody was working without knowing what had been switched off: that may bring it back.
       for (const w of words) if (!saw(c, w)) return null;
       seen[c.stream] = c.n;
@@ -820,6 +933,8 @@ export class Project {
   baseOf(laneId: string, name: string, bytes: Uint8Array, had: Seen[], opened?: Opened): { base: Seen; unsure?: true } {
     const from = this.openedAs(laneId, name, bytes, had, opened), now = this.view(laneId).seen;
     if (sameSeen(from.base, now) || /\.sb3$/i.test(name)) return from;
+    // They were still at it when the idea was kept, and that is worth knowing: their work goes along.
+    if (this.view(laneId).joins.some((j) => j.op.lane === laneId && this.inForce(now, j.by) && !this.inForce(from.base, j.by))) return from;
     // When only other things have changed since, this file was as new as can be.
     const then = this.filesAt(laneId, from.base).get(name), is = this.filesAt(laneId).get(name);
     return then && is && sameBytes(then, is) ? { ...from, base: now } : from;
@@ -944,23 +1059,62 @@ export class Project {
     const now = this.view(laneId), then = this.view(laneId, moment);
     const had = new Set(then.changes.map((c) => c.id));
     // Switches are never switched: what they are about is told directly.
-    const only = new Set(now.changes.filter((c) => !c.ops.some((o) => o.o !== "off" && o.o !== "on")).map((c) => c.id));
-    const want = new Set(then.off);
-    for (const c of now.changes) {
-      if (had.has(c.id) || only.has(c.id)) continue;
+    const only = new Set(now.changes.filter((c) => c.ops.every((o) => o.o === "off" || o.o === "on")).map((c) => c.id));
+    /** Should it be off? Null when that is for something else to say. */
+    const beOff = (c: Change, joins: Join[], off: Set<string>): boolean | null => {
+      if (only.has(c.id)) return null;
+      // What an idea brought along goes and comes with the idea. But what came into it later was not there then.
+      if (!now.lanes.has(laneOf(c.stream)) && !joins.some((j) => !off.has(j.by.id) && (j.reach[c.stream] ?? 0) >= c.n)) return null;
+      if (had.has(c.id)) return then.off.has(c.id);
       // What had to make way in a save, and came right back, is not something that happened later.
-      if (c.did?.k === "room" && c.did.of.every((x) => had.has(x))) continue;
-      want.add(c.id);
-    }
-    // What a try-out brought along goes and comes with the moment it was kept.
-    const here = (id: string) => now.lanes.has(laneOf(id)) && !only.has(id);
+      return !(c.did?.k === "room" && c.did.of.every((x) => had.has(x)));
+    };
     // Whatever is only here for the sake of something else needs a word of its own, or it goes when that goes.
-    const loose = now.spared.size + then.spared.size > 0;
-    const off = [...want].filter((x) => (loose || !now.off.has(x)) && here(x)), on = [...now.off, ...now.spared].filter((x) => !want.has(x) && here(x));
-    const ops: Op[] = [];
-    if (off.length) ops.push({ o: "off", changes: off });
-    if (on.length) ops.push({ o: "on", changes: on });
-    return ops.length ? this.act(laneId, who, ops, when, { k: "back", to: then.changes.at(-1)?.when ?? 0 }) : null;
+    const loose = now.spared.size + then.spared.size > 0, off = new Set<string>(), on = new Set<string>();
+    for (const c of now.changes) {
+      const be = now.lanes.has(laneOf(c.stream)) ? beOff(c, [], now.off) : null;
+      if (be && (loose || !now.off.has(c.id))) off.add(c.id);
+      else if (be === false && (now.off.has(c.id) || now.spared.has(c.id))) on.add(c.id);
+    }
+    // An idea that was in it then and is not now comes back with what it had in it then.
+    const joins = new Map<string, Seen>();
+    for (const j of then.joins) if (!then.off.has(j.by.id) && now.off.has(j.by.id) && !now.lanes.has(j.op.lane)) joins.set(j.op.lane, mergeSeen(joins.get(j.op.lane) ?? {}, j.reach));
+    let ops: Op[] = [];
+    // One word may bring others with it, or take them along. So it is tried first, and what is not right yet is said as well.
+    for (let round = 0; round < 6; round++) {
+      ops = [...joins].map(([lane, reach]) => ({ o: "join" as const, lane, with: reach }));
+      if (off.size) ops.push({ o: "off", changes: [...off] });
+      if (on.size) ops.push({ o: "on", changes: [...on] });
+      const c: Change = { ...this.draft(laneId, who, ops, now.seen, when), did: { k: "back", to: 0 } }, is = ops.length ? this.pretend(c, () => this.workOut(laneId)) : now;
+      const wrong = is.changes.filter((x) => { const be = x.id === c.id ? null : beOff(x, is.joins, is.off); return be !== null && be !== is.off.has(x.id) && !(be ? off : on).has(x.id); });
+      if (!wrong.length) break;
+      for (const x of wrong) (beOff(x, is.joins, is.off) ? off : on).add(x.id);
+    }
+    return ops.length === 0 ? null : this.act(laneId, who, ops, when, { k: "back", to: then.changes.at(-1)?.when ?? 0 });
+  }
+
+  /** How much there is in a lane by now. */
+  private lengths(lane: string): Seen {
+    const out: Seen = {};
+    for (const [s, list] of this.streams) if (laneOf(s) === lane) out[s] = list.length;
+    return out;
+  }
+
+  /** How things would be if this had been written down. */
+  private pretend<T>(c: Change, look: () => T): T {
+    const list = this.streams.get(c.stream) ?? [], upto = this.heard.length;
+    this.streams.set(c.stream, list);
+    list.push(c);
+    this.heard.push(c);
+    try { return look(); } finally {
+      list.pop();
+      if (!list.length) this.streams.delete(c.stream);
+      this.heard.pop();
+      if (this.saidUpto > upto) {
+        this.saidUpto = upto;
+        for (const op of c.ops) if (op.o === "off" || op.o === "on") for (const id of op.changes) this.said.get(id)?.pop();
+      }
+    }
   }
 
   choices(laneId: string): OpenChoice[] {
@@ -1015,29 +1169,34 @@ export class Project {
 
   // --------------------------------------------------------- getting things back
 
-  /** The project as it was the last time this was in it. */
-  private lastWith(laneId: string, id: string): Shown | null {
+  /** The project as it was the last time this was in it. `from`: something that was made in it. */
+  private lastWith(laneId: string, id: string, from?: Node): Shown | null {
     const { view, state } = this.current(laneId), n = state.nodes.get(id);
     if (!n) return null;
-    const ends: Change[] = n.dels.map((d) => d.by);
+    const ends: Change[] = n.dels.map((d) => d.by), after: Seen[] = [];
     for (const w of view.words.get(n.addedBy.id) ?? []) ends.push(w);
-    for (const c of view.changes) for (const op of c.ops) if (op.o === "join" && op.lane === laneOf(n.addedBy.stream)) ends.push(...(view.words.get(c.id) ?? []));
+    for (const c of view.changes) for (const op of c.ops) if (op.o === "join" && op.lane === laneOf(n.addedBy.stream)) { ends.push(...(view.words.get(c.id) ?? [])); after.push(momentAfter(c)); }
     const moments = [...new Set(ends)].sort((a, b) => inOrder(b, a)).map((c) => c.seen);
-    for (const m of [...moments, momentAfter(n.addedBy)]) {
+    for (const m of [...moments, ...(from ? [momentAfter(from.addedBy), from.addedBy.seen] : []), ...after.reverse(), momentAfter(n.addedBy)]) {
       const s = this.shownAt(laneId, m);
       if (s.things.has(id)) return s;
+    }
+    // It has never been on show here, but it has been where it was made.
+    for (const c of from ? [from.addedBy, n.addedBy] : [n.addedBy]) {
+      const lane = laneOf(c.stream), s = this.lanes.has(lane) ? this.shownAt(lane, momentAfter(c)) : null;
+      if (s?.things.has(id)) return s;
     }
     return null;
   }
 
   /** The steps that put something back in its old place, with everything that was in it. */
-  private putBack(laneId: string, id: string, then: (id: string) => Shown | null): Op[] {
+  private putBack(laneId: string, id: string, then: (id: string, from?: Node) => Shown | null): Op[] {
     const { shown, state } = this.current(laneId), here = new Set(shown.things.keys()), ops: Op[] = [];
-    const bring = (x: string, hops = 0): void => {
+    const bring = (x: string, hops = 0, from?: Node): void => {
       if (here.has(x) || hops > 5000) return;
-      const up = state.nodes.get(x)?.parent;
-      if (up) bring(up, hops + 1);
-      const old = here.has(x) ? null : then(x);
+      const n = state.nodes.get(x);
+      if (n?.parent) bring(n.parent, hops + 1, from ?? n);
+      const old = here.has(x) ? null : then(x, from);
       if (!old) return;
       const parents = parentsOf(old.things);
       const put = (y: string): void => {
@@ -1056,11 +1215,17 @@ export class Project {
     return ops;
   }
 
+  /** What a change took away is there again, and whatever else it did stays. */
+  bringBack(laneId: string, who: string, changeId: string, when = Date.now()): Change | null {
+    const ids = this.change(changeId)?.ops.flatMap((o) => (o.o === "del" && !o.tidy ? o.ids : [])) ?? [];
+    return ids.length ? this.act(laneId, who, [{ o: "back", ids }], when, { k: "again" }) : null;
+  }
+
   /** Something that is not there any more, or says something else now, as it was after that change. */
   again(laneId: string, who: string, changeId: string, thing: string, when = Date.now()): Change | null {
     const c = this.change(changeId);
     if (!c) return null;
-    const ops = this.putBack(laneId, thing, (id) => this.lastWith(laneId, id));
+    const ops = this.putBack(laneId, thing, (id, from) => this.lastWith(laneId, id, from));
     const again = ops.find((o) => o.o === "add" && o.id === thing) as Extract<Op, { o: "add" }> | undefined;
     const now = this.shown(laneId).things.get(thing)?.props ?? again?.props;
     if (!now) return null;
@@ -1157,18 +1322,29 @@ type Words = { words: Map<string, Change[]>; off: Set<string>; spared: Set<strin
  * And as with things that were removed: if somebody went on working on it, without having seen that it
  * was switched off, then it stays.
  */
-function whatCounts(changes: Change[], own: Seen, order: Order): Words {
-  const spared = new Set<string>();
+function whatCounts(changes: Change[], own: Seen, order: Order, joins: Join[]): Words {
+  const spared = new Set<string>(), reachOf = new Map<Op, Seen>(joins.map((j) => [j.op, j.reach]));
   for (;;) {
-    const r = readWords(changes, own, order, spared);
-    const more = stillWanted(changes, r, order);
+    const r = readWords(changes, own, order, spared, reachOf);
+    const more = stillWanted(changes, r, order, joins);
     if (!more.size) return r;
     for (const x of more) spared.add(x);
   }
 }
 
-function readWords(changes: Change[], own: Seen, order: Order, spared: Set<string>): Words {
-  const words = new Map<string, Change[]>(), on = new Set(spared), off = new Set<string>(), reach = { ...own };
+/** Somebody may have gone on in an idea without knowing that it was kept, and so later than that. */
+function readWords(changes: Change[], own: Seen, order: Order, spared: Set<string>, reachOf: Map<Op, Seen>): Words {
+  let start = own;
+  for (let round = 0; ; round++) {
+    const r = readOnce(changes, start, order, spared, reachOf), next = { ...own };
+    for (const { reach, after } of r.kept) if (after) mergeSeen(next, reach);
+    if (round > 8 || sameSeen(next, start)) return r;
+    start = next;
+  }
+}
+
+function readOnce(changes: Change[], own: Seen, order: Order, spared: Set<string>, reachOf: Map<Op, Seen>): Words & { kept: { reach: Seen; after: boolean }[] } {
+  const words = new Map<string, Change[]>(), on = new Set(spared), off = new Set<string>(), reach = { ...own }, kept: { reach: Seen; after: boolean }[] = [];
   order.clear();
   for (let i = changes.length - 1; i >= 0; i--) {
     const c = changes[i];
@@ -1177,8 +1353,10 @@ function readWords(changes: Change[], own: Seen, order: Order, spared: Set<strin
     for (let k = c.ops.length - 1; k >= 0; k--) {
       const op = c.ops[k];
       if (op.o === "join") {
-        order.joined(op.lane, c, op.with);
-        for (const j in op.with) if (laneOf(j) === op.lane && op.with[j] > (reach[j] ?? 0)) reach[j] = op.with[j];
+        const brought = reachOf.get(op) ?? {};
+        order.joined(op.lane, c, brought);
+        mergeSeen(reach, brought);
+        kept.push({ reach: brought, after: Object.keys(brought).some((j) => brought[j] > (op.with[j] ?? 0)) });
       } else if (op.o === "on") { for (const id of op.changes) on.add(id); }
       else if (op.o === "off") for (const id of op.changes) {
         if (on.has(id)) continue;
@@ -1188,10 +1366,10 @@ function readWords(changes: Change[], own: Seen, order: Order, spared: Set<strin
       }
     }
   }
-  return { words, off, spared };
+  return { words, off, spared, kept };
 }
 
-function stillWanted(changes: Change[], { words, off }: Words, order: Order): Set<string> {
+function stillWanted(changes: Change[], { words, off }: Words, order: Order, joins: Join[]): Set<string> {
   const out = new Set<string>(), all = [...new Set([...words.values()].flat())];
   if (!all.length) return out;
   // Nearly always everybody had seen everything, and then there is nothing to look into.
@@ -1200,21 +1378,20 @@ function stillWanted(changes: Change[], { words, off }: Words, order: Order): Se
     last[w.stream] = Math.max(last[w.stream] ?? 0, w.n);
     for (const s in known) known[s] = Math.min(known[s], w.seen[s] ?? 0);
   }
-  const unaware = (c: Change, w: Change): boolean => c.id !== w.id && !saw(c, w) && !saw(order.came(w), c) && order.depth(c) <= order.depth(w);
+  const unaware = (c: Change, w: Change): boolean => c.id !== w.id && !saw(c, w) && !saw(w, c) && !saw(order.came(w), c) && order.depth(c) <= order.depth(w);
   const works = (c: Change) => !off.has(c.id) && c.ops.some((o) => o.o === "add" || o.o === "set" || o.o === "move" || o.o === "back");
   const late = changes.filter((c) => c.n > (known[c.stream] ?? 0) && Object.keys(last).some((s) => (c.seen[s] ?? 0) < last[s]) && works(c) && all.some((w) => unaware(c, w)));
   if (!late.length) return out;
 
-  const makers = new Map<string, Change[]>(), home = new Map<string, string>(), joins: { by: Change; lane: string; with: Seen }[] = [];
+  const makers = new Map<string, Change[]>(), home = new Map<string, string>();
   for (const c of changes) for (const op of c.ops) {
     if (op.o === "add") { const m = makers.get(op.id); if (m) m.push(c); else makers.set(op.id, [c]); }
     if (op.o === "add" || op.o === "move") home.set(op.id, op.at.in);
-    if (op.o === "join") joins.push({ by: c, lane: op.lane, with: op.with });
   }
   for (const c of late) {
     const spare = (x: Change): void => {
       if (words.has(x.id) && words.get(x.id)!.every((w) => unaware(c, w))) out.add(x.id);
-      if (off.has(x.id)) for (const j of joins) if (j.lane === laneOf(x.stream) && (j.with[x.stream] ?? 0) >= x.n && words.get(j.by.id)?.every((w) => unaware(c, w))) out.add(j.by.id);
+      if (off.has(x.id)) for (const j of joins) if ((j.reach[x.stream] ?? 0) >= x.n && words.get(j.by.id)?.every((w) => unaware(c, w))) out.add(j.by.id);
     };
     const touch = (id: string): void => { for (let at: string | undefined = id, hops = 0; at && at !== ROOT && hops < 5000; hops++, at = home.get(at)) for (const x of makers.get(at) ?? []) if (x.id !== c.id && saw(c, x)) spare(x); };
     for (const op of c.ops) {
@@ -1236,7 +1413,7 @@ function tidy(state: State): Shown {
     formatOf(f.kind).tidy?.(f, shown);
     // Two new files with one name: the second gets a number.
     let name = String(f.props.name);
-    for (let n = 2; names.has(name.toLowerCase()); n++) name = String(f.props.name).replace(/(\.[^.]*)?$/, (ext) => ` ${n}${ext}`);
+    for (let n = 2; names.has(name.toLowerCase()); n++) name = String(f.props.name).replace(/( \d+)?(\.[^.]*)?$/, (_, __, ext: string | undefined) => ` ${n}${ext ?? ""}`);
     names.set(name.toLowerCase(), id);
     f.props.name = name;
   }

@@ -95,13 +95,15 @@ export class Folder {
         if (too || SKIP_FILES.test(d.name) || d.isSymbolicLink()) continue;
         const name = rel + d.name;
         if (d.isDirectory()) { if (!SKIP_DIRS.has(d.name)) walk(path.join(dir, d.name), `${name}/`); continue; }
-        if (!d.isFile()) continue;
+        // Where a folder of ours used to be, everything else is somebody's own.
+        if (!d.isFile() || (this.note.over && !this.note.had[name])) continue;
         const s = fs.statSync(path.join(dir, d.name));
         if (s.size > BIGGEST) { this.trouble = `big:${name}`; continue; }
         out.set(name, { size: s.size, mtime: s.mtimeMs, atime: s.atimeMs, ino: s.ino });
         if (out.size > MOST_FILES) too = true;
       }
     };
+    if (this.note.over && !fs.existsSync(this.dir)) return new Map();
     try { walk(this.dir, ""); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return out.size ? null : new Map(); return null; }
     if (too) { this.trouble = "many"; return null; }
     return out;
@@ -207,6 +209,7 @@ export class Folder {
   /** Makes the folder show the project as it is now. Returns the names of files it wrote. */
   push(): string[] {
     const want = this.project.view(this.lane).seen;
+    if (this.note.over) { delete this.note.over; this.note.at = null; }
     if (this.note.at && sameSeen(this.note.at, want)) return [];
     const files = this.project.filesAt(this.lane);
     let stamped: Files | null = null;
@@ -309,6 +312,7 @@ export class Folder {
       try { fs.rmdirSync(dir); } catch { /* something of theirs is in it: leave it */ }
     };
     try { tidy(this.dir); } catch { /* already gone */ }
+    this.note.over = true;
     return true;
   }
 }

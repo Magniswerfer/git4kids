@@ -65,8 +65,10 @@ export async function takeFiles(files: File[], go: (at: string) => void, t: Retu
 export function Heard() {
   const { t } = useT();
   useNews((n) => { if (n.what === "downloads") tell(t("gotDownload", { name: n.text ?? "" })); if (n.what === "found") changed("found");
+    if (n.what === "in") tell(t("wentIn", { name: n.text ?? "" }));
+    if (n.what === "awake") tell(t("awake", { name: n.text ?? "" }));
     // A program saved a file without what was new in it. Most likely somebody deleted it, but it is easy to get back.
-    if (n.what === "less" && n.change) tell(t("savedWithout", { file: n.text ?? "" }), { label: t("getBack"), go: () => void act(n.project, { do: "off", lane: n.lane ?? "main", changes: [n.change!] }) });
+    if (n.what === "less" && n.change) tell(t("savedWithout", { file: n.text ?? "" }), { label: t("getBack"), go: () => void act(n.project, { do: "bring-back", lane: n.lane ?? "main", change: n.change! }) });
   });
   return null;
 }

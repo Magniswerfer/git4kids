@@ -1,6 +1,6 @@
 // The questions a screen can ask about one project, and the answers.
 import type { Project, Seen } from "@git4kids/core";
-import { MAIN, findIn, formatKind, likeness, makersOf, sameSeen } from "@git4kids/core";
+import { MAIN, findAnywhere, formatKind, likeness, makersOf, sameSeen } from "@git4kids/core";
 import { packPile } from "@git4kids/core/node";
 import { toGit, zipped } from "@git4kids/core/togit";
 import { Oops, act, choices, filesOf, overview, parts, safeName, save, story } from "./desk.ts";
@@ -76,7 +76,7 @@ export function answer(p: Project, who: string, ask: Ask, can: { write: boolean;
     case "POST act": return json(act(p, who, readJson<Act>(ask.body)));
     case "GET compare": return json(parts(p, lane, need("from") === "project" ? p.view(p.lane(lane).on ?? MAIN).seen : readSeen(need("from"))!, readSeen(q.get("to")) ?? p.view(lane).seen, q.get("locale") ?? lang));
     case "GET choices": return json(choices(p, lane, q.get("locale") ?? lang));
-    case "GET find": return json(findIn(p, lane, need("q").slice(0, 200)));
+    case "GET find": return json(findAnywhere(p, lane, need("q").slice(0, 200)));
     case "GET makers": return json(makersOf(p, lane, need("name")));
     case "GET blob": {
       const b = /^[0-9a-f]{64}$/.test(path[1] ?? "") ? p.store.blob(path[1]) : undefined;

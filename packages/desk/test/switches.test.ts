@@ -165,7 +165,10 @@ test("an idea can begin at any earlier moment, and the project stays where it is
   write(`${read(lane)}NEW\n`, lane);
   assert.equal(read(lane), `${code}NEW\n`);
   press({ do: "keep", lane: lane! });
-  assert.equal(read(), `${code}NEW\n`, "keeping it takes the project there too");
+  assert.equal(read(), `${now}NEW\n`, "what was made in the project since stays when it is kept");
+  press({ do: "undo", lane: MAIN });
+  press({ do: "keep", lane: lane!, like: true });
+  assert.equal(read(), `${code}NEW\n`, "unless the project is to be just like the idea");
 });
 
 test("any mix of undo, redo, switches and going back can be undone step by step to where it began", () => {

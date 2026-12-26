@@ -90,6 +90,8 @@ export interface Lane {
   when: number;
   /** open: still going. kept: joined in. aside: put away, but never thrown away. */
   is: "open" | "kept" | "aside";
+  /** What was in it when it was put away. If there is more by now, it is not put away after all. */
+  upto?: Seen;
 }
 
 export interface ChoiceOption {

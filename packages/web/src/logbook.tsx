@@ -2,7 +2,7 @@
 // and every step has a switch: off takes just that one step out of the project.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import type { Chapter, Entry, Hit, Overview, Page, Star, Step } from "@git4kids/desk/types";
+import type { Chapter, Entry, Hit, LaneInfo, Overview, Page, Star, Step } from "@git4kids/desk/types";
 import { placeName, sayFacts, upper } from "@git4kids/desk/words";
 import { act, useData, usePress } from "./api.ts";
 import { Composer, PageMedia } from "./composer.tsx";
@@ -75,7 +75,7 @@ export function Logbook({ overview: o, readOnly, hand, taken, onLane }: { overvi
       </>}
       {now && <StepView overview={o} step={now} steps={steps} readOnly={readOnly} onClose={() => setStep(null)} onLane={onLane} />}
       {open === "star" && <StarDialog project={id} lane={lane} onClose={() => setOpen(null)} />}
-      {open === "find" && <Find project={id} lane={lane} readOnly={readOnly} steps={steps} onClose={() => setOpen(null)} onStep={(s) => { setOpen(null); setStep(s); }} />}
+      {open === "find" && <Find project={id} lane={lane} lanes={o.lanes} onLane={(l) => { setOpen(null); onLane(l); }} readOnly={readOnly} steps={steps} onClose={() => setOpen(null)} onStep={(s) => { setOpen(null); setStep(s); }} />}
       {open === "hunt" && <Hunt overview={o} steps={steps} onClose={() => setOpen(null)} onStep={(s) => { setOpen(null); setStep(s); }} />}
       {open === "chapters" && <Chapters project={id} chapters={o.info.chapters} onClose={() => setOpen(null)} />}
     </section>
@@ -154,7 +154,7 @@ function StarDialog({ project, lane, onClose }: { project: string; lane: string;
   );
 }
 
-function Find({ project, lane, steps, readOnly, onClose, onStep }: { project: string; lane: string; steps: Step[]; readOnly?: boolean; onClose: () => void; onStep: (s: Step) => void }) {
+function Find({ project, lane, lanes, steps, readOnly, onClose, onStep, onLane }: { project: string; lane: string; lanes: LaneInfo[]; onLane: (l: string) => void; steps: Step[]; readOnly?: boolean; onClose: () => void; onStep: (s: Step) => void }) {
   const { t, lang } = useT(), [q, setQ] = useState(""), [slow, setSlow] = useState("");
   useEffect(() => { const x = setTimeout(() => setSlow(q.trim()), 250); return () => clearTimeout(x); }, [q]);
   const { press, busy, error: bad } = usePress();
@@ -169,9 +169,9 @@ function Find({ project, lane, steps, readOnly, onClose, onStep }: { project: st
       <Field label={t("findHint")} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
       <Trouble error={error ?? bad} />
       {slow && data && (data.length ? <ul className="hits">{data.slice(0, 80).map((h, i) => {
-        const s = steps.find((x) => x.id === h.step), can = !readOnly && !h.still && (h.page ? h.at !== undefined : !!h.change && !!h.thing);
-        const say = <><b className={h.page ? "said-so" : ""}>{h.text}</b><span>{h.who}, {sayDay(lang, h.when)}{h.in ? `, ${placeName(h.in, lang)}` : ""}{h.still ? "" : ` (${t("gone")})`}</span></>;
-        return <li key={i}>{s ? <button type="button" className="hit" onClick={() => onStep(s)}>{say}</button> : <div className="hit">{say}</div>}{can && <Button icon="undo" disabled={busy} onClick={() => back(h)}>{t("getBack")}</Button>}</li>;
+        const s = h.lane ? undefined : steps.find((x) => x.id === h.step), where = h.lane && lanes.find((l) => l.id === h.lane), can = !readOnly && !h.still && !h.lane && (h.page ? h.at !== undefined : !!h.change && !!h.thing);
+        const say = <><b className={h.page ? "said-so" : ""}>{h.text}</b><span>{h.who}, {sayDay(lang, h.when)}{h.in ? `, ${placeName(h.in, lang)}` : ""}{where ? `, ${where.id === "main" ? t("inProject") : t("inIdea", { name: where.name })}` : ""}{h.still ? "" : ` (${t("gone")})`}</span></>;
+        return <li key={i}>{s ? <button type="button" className="hit" onClick={() => onStep(s)}>{say}</button> : where ? <button type="button" className="hit" onClick={() => onLane(where.id)}>{say}</button> : <div className="hit">{say}</div>}{can && <Button icon="undo" disabled={busy} onClick={() => back(h)}>{t("getBack")}</Button>}</li>;
       })}</ul> : <p className="quiet">{t("findNone")}</p>)}
     </Dialog>
   );

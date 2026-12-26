@@ -36,7 +36,9 @@ export function laneInfo(p: Project, id: string): LaneInfo {
   let extra = 0;
   const off = p.view(id).off;
   for (const c of p.view(id).changes) if (laneOf(c.stream) === id && !off.has(c.id)) extra++;
-  return { ...l, extra };
+  const { steps } = p.wentWithout(id), gone = new Set(steps.map((c) => c.id));
+  const without = gone.size ? story(p, l.on ?? MAIN).filter((e) => e.t === "step" && e.step.changes.some((c) => gone.has(c))).length : 0;
+  return { ...l, extra, ...(without ? { without } : {}) };
 }
 
 export function overview(p: Project, lane: string, who: string): Overview {
@@ -153,13 +155,9 @@ function neighbour(shown: Shown, id: string, on: string[]): number {
 export function save(p: Project, lane: string, files: Files, who: string, base: Seen | undefined, when?: number, again = false, mine = false): SaveReply {
   const since = base && again ? p.view(lane).changes.filter((c) => c.who === who && c.file && laneOf(c.stream) === lane && (base[c.stream] ?? 0) < c.n).slice(-60).map(momentAfter) : [];
   const r = p.save(lane, files, { who, base: since.length ? [base!, ...since] : base, when, mine });
-  wake(p, lane, who);
+  // New work in an idea that had been kept or put away: then it is not finished after all.
+  if (r.is === "saved") p.wake(who, lane);
   return { is: r.is, moment: r.moment, woven: r.is === "saved" ? r.woven : base !== undefined && momentKey(base) !== momentKey(p.view(lane).seen) };
-}
-
-/** New work in a try-out that had been kept or put away: then it is not finished after all. */
-function wake(p: Project, lane: string, who: string): void {
-  if (lane !== MAIN && p.lane(lane).is === "aside") p.reopen(who, lane);
 }
 
 const clean = (s: string, most = 80): string => s.replace(/\s+/g, " ").trim().slice(0, most);
@@ -171,6 +169,14 @@ export function safeName(name: string): string {
 }
 
 export function act(p: Project, who: string, a: Act, when = Date.now()): { lane?: string; page?: string; star?: string } {
+  const lane = a.do === "bring" ? a.into : a.do !== "keep" && a.do !== "aside" && "lane" in a && a.lane !== MAIN ? a.lane : null;
+  if (!lane || !p.lanes.has(lane)) return carryOut(p, who, a, when);
+  const before = p.view(lane).seen, r = carryOut(p, who, a, when);
+  if (momentKey(before) !== momentKey(p.view(lane).seen)) p.wake(who, lane);
+  return r;
+}
+
+function carryOut(p: Project, who: string, a: Act, when: number): { lane?: string; page?: string; star?: string } {
   switch (a.do) {
     case "undo": case "redo": case "back": case "off": case "on": {
       const before = p.keptIn(a.lane);
@@ -184,7 +190,7 @@ export function act(p: Project, who: string, a: Act, when = Date.now()): { lane?
     case "try": return { lane: p.tryOut(who, clean(a.name) || "?", a.lane, when).id };
     case "keep": case "aside": {
       const l = p.lane(a.lane);
-      if (a.do === "keep") p.keepTryOut(who, a.lane, when); else p.setAside(who, a.lane);
+      if (a.do === "keep") p.keepTryOut(who, a.lane, when, a.like); else p.setAside(who, a.lane);
       if (a.why?.trim()) p.addPage({ kind: "decision", who, lane: l.on ?? MAIN, ask: l.name, text: a.why.trim(), about: { lane: a.lane, chose: a.do === "keep" ? "kept" : "aside" }, when });
       return { lane: l.on ?? MAIN };
     }
@@ -211,6 +217,7 @@ export function act(p: Project, who: string, a: Act, when = Date.now()): { lane?
       p.pageAgain(who, a.page, a.at);
       return { page: a.page };
     }
+    case "bring-back": p.bringBack(a.lane, who, a.change, when); return {};
     case "again": p.again(a.lane, who, a.change, a.thing, when); return {};
     case "info": p.setInfo(who, { ...p.info, ...a.info, name: a.info.name === undefined ? p.info.name : clean(a.info.name) || p.info.name }); return {};
     case "file-gone": { p.save(a.lane, without(p.filesAt(a.lane), a.name), { who, base: p.view(a.lane).seen, whole: true, when }); return {}; }

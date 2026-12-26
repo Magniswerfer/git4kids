@@ -143,8 +143,10 @@ export function stepsOf(p: Project, lane: string): Step[] {
   // What was undone on the way is a step of its own, switched off: the switch of the rest must never put it back.
   const undone = (c: Change) => wordOn.get(c.id)?.did?.k === "undo";
   const apiece = out.flatMap(({ step, parts }) => {
-    const real = parts.filter((c) => c.did?.k !== "room");
-    return [real.filter((c) => !undone(c)), real.filter(undone)].filter((x) => x.length).map((live) => ({
+    const real = parts.filter((c) => c.did?.k !== "room"), isOff = (c: Change) => wordOn.has(c.id);
+    // Something was written and taken out again, and now only one of the two counts: then they are told one by one.
+    const half = real.some(isOff) && !real.every(isOff) && !factsOf(state, real, all).length ? isOff : undone;
+    return [real.filter((c) => !half(c)), real.filter(half)].filter((x) => x.length).map((live) => ({
       live, mine: parts.filter((c) => live.includes(c) || (c.did?.k === "room" && c.did.of.every((x) => live.some((l) => l.id === x)))),
       step: { ...step, id: live[0].id, start: live[0].when, end: Math.max(...live.map((c) => c.when)) },
     }));
@@ -362,6 +364,15 @@ export interface Hit {
   /** Or this page, as it was at that time. */
   page?: string;
   at?: number;
+  /** It is not in the lane somebody is looking at, but in this one. */
+  lane?: string;
+}
+
+/** The same in the ideas (or in the project, for somebody who is in an idea): what is only there, and where that is. */
+export function findAnywhere(p: Project, lane: string, words: string): Hit[] {
+  const here = findIn(p, lane, words), key = (h: Hit) => (h.page ? `p ${h.page}` : `${h.change} ${h.thing}`), seen = new Set(here.map(key));
+  const there = [...p.lanes.keys()].filter((l) => l !== lane).flatMap((l) => findIn(p, l, words).filter((h) => (h.page ? p.pages.get(h.page)!.lane === l : laneOf(h.change!) === l) && !seen.has(key(h))).map((h) => ({ ...h, lane: l })));
+  return [...here, ...there.sort((a, b) => b.when - a.when)].slice(0, 200);
 }
 
 /** Looks through everything that was ever there, including what has been taken away since. */

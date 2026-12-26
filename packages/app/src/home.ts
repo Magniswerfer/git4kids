@@ -35,6 +35,8 @@ export interface FolderNote {
   /** The versions of a file that a program may still have open: the last one that was saved here, and what we have put there since. */
   had: Record<string, Seen[]>;
   files: Record<string, FileNote>;
+  /** It was taken away, because the idea is finished. But a program that still has a file open may save it there again. */
+  over?: true;
 }
 
 const dataDir = (): string => {

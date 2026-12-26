@@ -9,6 +9,8 @@ export interface FileInfo { name: string; kind: string; size: number }
 export interface LaneInfo extends Lane {
   /** Changes in it that are not in what it was built on. */
   extra: number;
+  /** Steps in the project that are not in it, because it began from (or went back to) an earlier moment. */
+  without?: number;
 }
 
 export interface Overview {
@@ -63,7 +65,7 @@ export type Act =
   | { do: "off" | "on"; lane: string; changes: string[] }
   | { do: "try"; lane: string; name: string }
   | { do: "reopen"; lane: string }
-  | { do: "keep" | "aside"; lane: string; why?: string }
+  | { do: "keep" | "aside"; lane: string; why?: string; /** The project becomes just like the idea, also where the idea began from an earlier moment. */ like?: boolean }
   | { do: "name-lane"; lane: string; name: string }
   | { do: "bring"; from: string; into: string; changes: string[] }
   | { do: "choose"; lane: string; choice: string; pick: number }
@@ -73,6 +75,7 @@ export type Act =
   | { do: "page-gone"; page: string }
   | { do: "page-back"; page: string; at: number }
   | { do: "again"; lane: string; change: string; thing: string }
+  | { do: "bring-back"; lane: string; change: string }
   | { do: "info"; info: Partial<Pick<Info, "name" | "color" | "chapters">> }
   | { do: "file-gone"; lane: string; name: string }
   | { do: "file-name"; lane: string; name: string; to: string };

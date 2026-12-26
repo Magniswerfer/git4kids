@@ -153,13 +153,33 @@ test("Undo after Keep it: the project is exactly what it was, also when the idea
   const all = read(), { lane } = press({ do: "try", lane: MAIN, name: "From the start" });
   press({ do: "back", lane: lane!, moment: at });
   write(`${read(lane)}IDEA\n`, lane);
+  for (const like of [false, true]) {
+    press({ do: "keep", lane: lane!, like });
+    const kept = read();
+    assert.equal(kept, like ? `${code}IDEA\n` : `${code}IDEA\nAAA\nBBB\nCCC\n`, "what has been made since stays, unless somebody says otherwise");
+    press({ do: "undo", lane: MAIN });
+    assert.equal(read(), all);
+    assert.equal(read(lane), `${code}IDEA\n`);
+    assert.equal(laneInfo(p, lane!).is, "open");
+    press({ do: "redo", lane: MAIN });
+    assert.equal(read(), kept);
+    press({ do: "undo", lane: MAIN });
+  }
+});
+
+test("Keeping an idea that began earlier: what the idea took out of itself stays out", () => {
+  const { p, read, write, press } = make(), at = p.view(MAIN).seen;
+  write(`${code}LATER\n`);
+  const { lane } = press({ do: "try", lane: MAIN, name: "Earlier" });
+  press({ do: "back", lane: lane!, moment: at });
+  write(`${code}GOOD\n`, lane);
+  const good = p.view(lane!).seen;
+  write(`${code}GOOD\nBAD\n`, lane);
+  press({ do: "back", lane: lane!, moment: good });
+  assert.equal(read(lane), `${code}GOOD\n`);
+  assert.equal(laneInfo(p, lane!).without, 1);
   press({ do: "keep", lane: lane! });
-  assert.equal(read(), `${code}IDEA\n`);
-  press({ do: "undo", lane: MAIN });
-  assert.equal(read(), all);
-  assert.equal(laneInfo(p, lane!).is, "open");
-  press({ do: "redo", lane: MAIN });
-  assert.equal(read(), `${code}IDEA\n`);
+  assert.equal(read(), `${code}GOOD\nLATER\n`);
 });
 
 test("Redo goes the whole way back through everything that Undo took", () => {

@@ -122,9 +122,10 @@ function Try({ id, lane, onClose, onMade }: { id: string; lane: string; onClose:
 }
 
 function Decide({ id, lane, keep, onClose, onDone }: { id: string; lane: LaneInfo; keep: boolean; onClose: () => void; onDone: (l: string) => void }) {
-  const { t } = useT(), [why, setWhy] = useState(""), { press, busy, error } = usePress();
+  const { t } = useT(), [why, setWhy] = useState(""), [like, setLike] = useState(false), { press, busy, error } = usePress();
+  const without = keep ? lane.without ?? 0 : 0;
   const go = () => press(async () => {
-    const r = await act(id, { do: keep ? "keep" : "aside", lane: lane.id, why });
+    const r = await act(id, { do: keep ? "keep" : "aside", lane: lane.id, why, ...(like && without ? { like } : {}) });
     tell(t(keep ? "keptNow" : "asideNow", { name: lane.name }));
     onClose();
     onDone(r.lane ?? "main");
@@ -133,6 +134,7 @@ function Decide({ id, lane, keep, onClose, onDone }: { id: string; lane: LaneInf
     <Dialog title={keep ? t("keepIt") : t("putAway")} onClose={onClose} foot={<>{keep && <small>{t("devMerge")}</small>}<span className="space" /><Button look="main" type="submit" form="decide" disabled={busy}>{keep ? t("keepIt") : t("putAwayGo")}</Button></>}>
       <form id="decide" onSubmit={(e) => { e.preventDefault(); go(); }}>
         <label className="field"><b>{t(keep ? "keepWhy" : "putAwayWhy")}</b><textarea rows={2} autoFocus value={why} onChange={(e) => setWhy(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); go(); } }} /></label>
+        {without > 0 && <><p>{t("sinceStay")}</p><label className="tick"><input type="checkbox" checked={like} onChange={(e) => setLike(e.target.checked)} /><span>{without === 1 ? t("likeIdea1") : t("likeIdeaN", { n: without })}</span></label></>}
         <Trouble error={error} />
       </form>
     </Dialog>

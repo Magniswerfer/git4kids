@@ -389,3 +389,74 @@ test("a folder that was theirs before is left alone when the project is put away
   assert.equal(shelf.cards()[0].away, undefined);
   assert.equal(say(shelf.get(id)!, "robot.py"), "go()\nstop()\n");
 });
+
+test("an idea is kept while a program still has its file open: what is saved there goes into the project", () => {
+  const { shelf, home } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\ntwo\nthree\n" });
+  const { lane } = act(p, "Ada", { do: "try", lane: MAIN, name: "Fly" });
+  shelf.after(id);
+  const there = shelf.folderOf(id, lane!)!.dir, told: string[] = [];
+  shelf.tell = (n) => { if (n.what === "in" || n.what === "awake") told.push(n.what); };
+  fs.writeFileSync(path.join(there, "a.py"), "one\ntwo\nthree\nfly\n");
+  shelf.takeIn(id, true);
+  act(p, "Ada", { do: "keep", lane: lane! });
+  shelf.after(id);
+  assert.equal(fs.existsSync(there), false);
+  for (const [i, text] of ["one\ntwo\nthree\nfly\nhigh\n", "ONE\ntwo\nthree\nfly\nhigh\n"].entries()) {
+    fs.mkdirSync(there);
+    fs.writeFileSync(path.join(there, "a.py"), text);
+    fs.writeFileSync(path.join(there, "mine.txt"), "not a part of it");
+    shelf.takeIn(id, true);
+    assert.equal(say(p, "a.py"), text);
+    assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), text);
+    assert.equal(p.lane(lane!).is, "kept");
+    assert.deepEqual(told, Array(i + 1).fill("in"));
+    assert.deepEqual(fs.readdirSync(there), ["mine.txt"], "tidied away again, and what is somebody's own is left alone");
+    fs.rmSync(there, { recursive: true });
+  }
+  assert.deepEqual([...p.filesAt(MAIN).keys()], ["a.py"]);
+  // Undo takes the whole idea out, the late work too. Then it is open, and has its folder again.
+  act(p, "Ada", { do: "undo", lane: MAIN });
+  shelf.after(id);
+  assert.equal(say(p, "a.py"), "one\ntwo\nthree\n");
+  assert.equal(fs.readFileSync(path.join(shelf.folderOf(id, lane!)!.dir, "a.py"), "utf8"), "ONE\ntwo\nthree\nfly\nhigh\n");
+  // The same after git4kids was closed in between.
+  act(p, "Ada", { do: "redo", lane: MAIN });
+  shelf.after(id);
+  assert.equal(fs.existsSync(there), false);
+  shelf.close();
+  fs.mkdirSync(there);
+  fs.writeFileSync(path.join(there, "a.py"), "ONE\ntwo\nthree\nfly\nhigher\n");
+  const again = new Shelf(home);
+  again.takeIn(id, true);
+  assert.equal(say(again.get(id)!, "a.py"), "ONE\ntwo\nthree\nfly\nhigher\n");
+  assert.equal(fs.existsSync(there), false);
+  assert.equal(again.get(id)!.lane(lane!).is, "kept");
+});
+
+test("saving in the folder of something that was put away takes it out again", () => {
+  const { shelf } = computer();
+  const { p, dir, id } = make(shelf, { "a.py": "one\n" });
+  const { lane } = act(p, "Ada", { do: "try", lane: MAIN, name: "Fly" });
+  shelf.after(id);
+  const there = shelf.folderOf(id, lane!)!.dir;
+  act(p, "Ada", { do: "aside", lane: lane! });
+  shelf.after(id);
+  assert.equal(fs.existsSync(there), false);
+  fs.mkdirSync(there);
+  fs.writeFileSync(path.join(there, "a.py"), "one\nfly\n");
+  shelf.takeIn(id, true);
+  assert.equal(p.lane(lane!).is, "open");
+  assert.equal(say(p, "a.py", lane), "one\nfly\n");
+  assert.equal(say(p, "a.py"), "one\n");
+  assert.equal(fs.readFileSync(path.join(there, "a.py"), "utf8"), "one\nfly\n");
+  // The whole project was put away, and an editor saves the file once more.
+  shelf.putAway(id, true);
+  assert.equal(fs.existsSync(dir), false);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "a.py"), "ONE\n");
+  shelf.takeIn(id, true);
+  assert.equal(say(p, "a.py"), "ONE\n");
+  assert.equal(shelf.cards()[0].away, undefined);
+  assert.equal(fs.readFileSync(path.join(dir, "a.py"), "utf8"), "ONE\n");
+});
